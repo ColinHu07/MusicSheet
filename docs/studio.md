@@ -34,8 +34,16 @@ The worker Python paths can be set independently:
 
 Uploaded audio, score revisions and logs are stored in `outputs/melody_studio`. Intermediate stems, feature arrays and automatically recognized words are in `data/melody_studio`. Both directories are ignored by Git.
 
-## Reusing the trained model
+## How notes are made
 
-The frozen three-source ensemble in `checkpoints/event_fusion_20261117_v1` combines the syllable-aware baseline, ROSVOT and GAME. It uses 56 features and an event selection threshold of 0.30. For existing local inference files, run `python -m musicsheet.trained_fusion --help` for the input paths. This step works on CPU. Only load trusted joblib checkpoints.
+Studio works from syllables to notes. It separates the vocal, recognizes the words, reads the sounds in them, and then runs `musicsheet/syllable_listener.py`:
 
-Raw predictions contain source-time notes and model scores, with off-key notes moved a semitone onto the sung scale. Studio then estimates the beat grid from the full recording (one constant tempo between 70 and 139 BPM, the strongest beat, and the bar line where chords change and the bass comes in, assuming 4/4), applies the rhythm model and fits the melody to violin range. Score position and written octave can therefore differ from the raw prediction. The model saw the 17 annotated songs during development. Its scores are uncalibrated and its octave accuracy on new singers remains unverified.
+1. A small network marks where each sung syllable starts. It uses features from GAME and ROSVOT, the measured pitch, and the phone recognizer, so it also hears syllables that the word recognizer missed.
+2. Weak or crowded starts are dropped.
+3. Each syllable gets one pitch, chosen from GAME's pitch estimate for that syllable, the measured pitch and the two note models, and then moved onto the sung scale.
+
+A run of several notes on one held syllable can come out as a single note. The weights are in `checkpoints/syllable_listener_20261225_v1/weights.npz` (plain arrays). To rerun this step for an imported song: `python musicsheet/syllable_listener.py --work data/melody_studio/<song> --out notes.json`. It works on CPU and needs the GAME model.
+
+The earlier three-source ensemble is still in `checkpoints/event_fusion_20261117_v1` and `musicsheet/trained_fusion.py`, but Studio no longer uses it.
+
+Raw predictions contain source-time notes and model scores. Studio then estimates the beat grid from the full recording (one constant tempo between 70 and 139 BPM, the strongest beat, and the bar line where chords change and the bass comes in, assuming 4/4), applies the rhythm model and fits the melody to violin range. Score position and written octave can therefore differ from the raw prediction. The model saw the 17 annotated songs during development. Its scores are uncalibrated and its octave accuracy on new singers remains unverified.
