@@ -14,8 +14,30 @@ from musicsheet.rhythm import (
     DIV, BAR, musicxml, read_musicxml, refine_phase, quantize_rhythm, _notation_triplet_contexts)
 from musicsheet.midi import midi_bytes
 from musicsheet.audio import sha256
-from scipy.signal import correlate
 from musicsheet.learned_rhythm import RhythmModel
+
+# One octave of tempos. Audio alone rarely tells 72 from 144 BPM, so faster songs are written in half time.
+TEMPO_RANGE = range(70, 140)
+# The 128 ms analysis window makes onset flux rise early (13-26 ms on synthetic clicks).
+FLUX_LEAD_S = .02
+
+
+def beat_phase(times, flux, bpm, log_mel=None):
+    """Beat time modulo one period: strongest average attack, with extra weight on the bass."""
+    period = 60/bpm
+    offsets = np.arange(0, period, .005)
+    beats = np.arange(max(int((times[-1]-period)/period), 1))*period
+    def average_attack(values):
+        scores = np.array([np.interp(offset+beats, times, values).mean() for offset in offsets])
+        return (scores-scores.mean())/max(float(scores.std()), 1e-9)
+    scores = average_attack(flux)
+    if log_mel is not None:
+        # Bass and kick mark the beat; hi-hats alone often favour the off-beat.
+        rise = np.maximum(np.diff(np.asarray(log_mel, float)[:, :6], axis=0), 0).mean(axis=1)
+        scores = scores+.5*average_attack(np.r_[0, rise])
+    phase = float((offsets[int(np.argmax(scores))]+FLUX_LEAD_S) % period)
+    concentration = abs(np.sum(flux*np.exp(2j*np.pi*times/period)))/max(float(flux.sum()), 1e-9)
+    return phase, float(concentration)
 
 
 def estimate_grid(features, bpm=None):
@@ -23,37 +45,68 @@ def estimate_grid(features, bpm=None):
     times = np.asarray(features['times_s'], float)
     if len(times) < 20:
         raise ValueError('Audio feature sequence is too short for notation')
-    hop = float(np.median(np.diff(times)))
     flux = np.asarray(features['onset_flux'], float)
     flux = np.maximum(flux - np.percentile(flux, 35), 0)
-    centered = flux - flux.mean()
-    autocorrelation = correlate(centered, centered, mode='full', method='fft')[len(flux)-1:]
-    autocorrelation /= np.maximum(np.arange(len(flux), 0, -1), 1)
-    autocorrelation /= max(float(autocorrelation[0]), 1e-9)
     candidates = []
-    for candidate in range(55, 201):
-        lag = 60 / candidate / hop
-        periodicity = float(np.interp(lag, np.arange(len(flux)), autocorrelation))
-        periodicity += .4 * float(np.interp(2 * lag, np.arange(len(flux)), autocorrelation))
-        coherence = float(abs(np.sum(flux*np.exp(2j*np.pi*times*candidate/60))/max(float(flux.sum()),1e-9)))
-        # A near half-tempo integer can win short-lag autocorrelation while
-        # drifting over the recording. Long-span phase coherence penalizes it.
-        candidates.append(dict(bpm=candidate, score=periodicity+coherence,
-                               autocorrelation=periodicity, phase_coherence=coherence))
+    def coherence(rate):
+        return float(abs(np.sum(flux*np.exp(2j*np.pi*times*rate/60)))/max(float(flux.sum()),1e-9))
+    for candidate in TEMPO_RANGE:
+        # Long-span pulse agreement at the beat, half-beat and quarter-beat tells
+        # neighbouring tempos apart; short-lag autocorrelation could not.
+        pulse = [coherence(candidate*k) for k in (1, 2, 4)]
+        candidates.append(dict(bpm=candidate, score=pulse[0]+.5*pulse[1]+.5*pulse[2],
+                               phase_coherence=pulse[0]))
     candidates.sort(key=lambda x: -x['score'])
     if bpm is None:
         bpm = candidates[0]['bpm']
-        method = 'Onset-flux autocorrelation plus long-span circular phase coherence, integer 55..200 BPM; octave ambiguity remains'
+        method = 'Onset-flux phase coherence at beat, half and quarter beat, integer 70..139 BPM; faster songs read as half time'
     else:
         if not isinstance(bpm, int) or not 30 <= bpm <= 240:
             raise ValueError('BPM override must be an integer in 30..240')
         method = 'Explicit user BPM override; phase estimated from recording onset flux'
-    period = 60 / bpm
-    phase_vector = np.sum(flux * np.exp(2j * np.pi * times / period)) / max(float(flux.sum()), 1e-9)
-    phase = float((np.angle(phase_vector) / (2 * np.pi) % 1) * period)
-    return dict(bpm=bpm, beat_phase_s=phase, phase_concentration=float(abs(phase_vector)),
+    phase, concentration = beat_phase(times, flux, bpm, features['log_mel'] if 'log_mel' in features else None)
+    return dict(bpm=bpm, beat_phase_s=phase, phase_concentration=concentration,
                 method=method, candidate_tempos=candidates[:8], score_used=False,
-                meter='4/4 provisional; downbeat not independently detected', key='No key signature asserted; explicit accidentals')
+                meter='4/4 provisional; downbeat from harmonic change, see find_downbeat', key='No key signature asserted; explicit accidentals')
+
+
+def find_downbeat(features, bpm, beat_phase):
+    """Time of the first bar line, assuming 4/4: the beat where the harmony changes most."""
+    times = np.asarray(features['times_s'], float)
+    chroma = np.asarray(features['chroma'], float)
+    if chroma.shape[0] != len(times):
+        chroma = chroma.T
+    period = 60/bpm
+    beats = np.arange(beat_phase, times[-1]-period, period)
+    if len(beats) < 32:
+        return float(beat_phase), dict(applied=False, reason='recording too short')
+    def mean_chroma(start, end):
+        a = np.searchsorted(times, beats+start)
+        z = np.maximum(np.searchsorted(times, beats+end), a+1)
+        total = np.vstack([np.zeros(chroma.shape[1]), np.cumsum(chroma, axis=0)])
+        z = np.minimum(z, len(times))
+        mean = (total[z]-total[np.minimum(a, z-1)])/np.maximum(z-np.minimum(a, z-1), 1)[:, None]
+        return mean/np.maximum(np.linalg.norm(mean, axis=1, keepdims=True), 1e-9)
+    before = mean_chroma(-.95*period, -.03)
+    after = mean_chroma(.03, .95*period)
+    change = 1-(before*after).sum(axis=1)
+    change[0] = np.nan  # No full beat of audio precedes the first one.
+    scores = [float(np.nanmean(change[k::4])) for k in range(4)]
+    if max(scores)-min(scores) < 1e-6:
+        return float(beat_phase), dict(applied=False, reason='no harmonic change')
+    return float(beat_phase+period*int(np.argmax(scores))), dict(applied=True, harmonic_change_by_beat=scores)
+
+
+def score_origin(notes, features, grid):
+    """Bar-one time on the source clock, aligned to the vocal pulse."""
+    period = 60/grid['bpm']
+    first = notes[0]['start_s']
+    downbeat, evidence = find_downbeat(features, grid['bpm'], grid['beat_phase_s'])
+    # Notes sung before the first bar line need an earlier one inside the recording.
+    # When the recording starts too late for that, keep the plain beat phase.
+    origin = downbeat if evidence['applied'] and downbeat <= first else min(first, grid['beat_phase_s'])
+    return refine_phase(notes, grid['bpm'], origin)[0]
+
 
 def phrase_dynamics(notes, features_dir, bpm):
     """Bounded source-RMS expression; one written velocity per short phrase block."""
@@ -96,6 +149,7 @@ def phrase_dynamics(notes, features_dir, bpm):
 def arrange(raw, features, duration):
     with np.load(features/'audio_features.npz') as z:
         grid = estimate_grid(z)
+        phase = score_origin(raw, z, grid) if raw else 0
         chroma = z['chroma']
         chroma = chroma.mean(axis=1 if chroma.shape[0] == 12 else 0)
     profiles = [[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],
@@ -104,7 +158,6 @@ def arrange(raw, features, duration):
                           for mode,profile in enumerate(profiles) for k in range(12))
     fifths = [0,-5,2,-3,4,-1,6,1,-4,3,-2,5][(tonic+3*minor)%12]
     bpm = grid['bpm']
-    phase = refine_phase(raw,bpm,min(raw[0]['start_s'],grid['beat_phase_s']))[0] if raw else 0
     shift = max(0,12*math.ceil((55-min((n['midi'] for n in raw),default=55))/12))
     voiced,_ = phrase_dynamics([dict(n,midi=n['midi']+shift) for n in raw],features,bpm)
     model_dir = ROOT/'checkpoints/rhythm_network_r01_20261031_run3'
