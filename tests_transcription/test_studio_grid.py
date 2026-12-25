@@ -27,7 +27,7 @@ def recording(bpm, first_bar, duration=90., offbeat_hats=False):
     for chord, tones in enumerate([(0, 4, 7), (5, 9, 0), (7, 11, 2)]):
         chroma[np.ix_(chords == chord, tones)] = 1.
     log_mel = np.zeros((len(times), 80))
-    log_mel[:, :6] = np.cumsum(kick)[:, None]
+    log_mel[:, :6] = kick[:, None]
     return dict(times_s=times, onset_flux=kick+hats, chroma=chroma, log_mel=log_mel)
 
 
@@ -70,3 +70,32 @@ def test_missing_harmony_keeps_the_beat_phase():
     features['chroma'] = np.ones_like(features['chroma'])
     phase, evidence = notation.find_downbeat(features, 120, .3)
     assert phase == .3 and not evidence['applied']
+
+
+def test_bass_moves_the_bar_line_when_chords_are_pushed():
+    """Chords arrive half a beat early, as in much pop; the bass still marks beat one."""
+    period = .5
+    features = recording(120, .3)
+    features['chroma'] = np.roll(features['chroma'], -int(period/2/.02), axis=0)
+    at_bar = distance(features['times_s'], .3, 4*period) < .06
+    features['log_mel'][at_bar, :6] *= 3
+    downbeat, _ = notation.find_downbeat(features, 120, .3)
+    assert distance(downbeat, .3, 4*period) < .03
+
+
+def test_late_phrase_is_written_on_the_beat():
+    bpm, period = 120, .5
+    late = [0. if i < 24 else .07 for i in range(48)]
+    notes = [dict(start_s=i*period/2+d, end_s=i*period/2+d+.2, midi=60) for i, d in enumerate(late)]
+    moved = notation.follow_singer(notes, bpm, 0.)
+    errors = [abs(n['start_s']-i*period/2) for i, n in enumerate(moved)]
+    assert max(errors[:18]+errors[30:]) < .02
+    assert all(a['end_s'] <= b['start_s'] for a, b in zip(moved, moved[1:]))
+    assert notes[40]['start_s'] == 40*period/2+.07
+
+
+def test_free_rhythm_is_left_alone():
+    starts = np.cumsum(np.random.default_rng(0).uniform(.2, .9, 60))
+    notes = [dict(start_s=float(s), end_s=float(s)+.1, midi=60) for s in starts]
+    moved = notation.follow_singer(notes, 120, 0., coherence=.9)
+    assert [n['start_s'] for n in moved] == [n['start_s'] for n in notes]

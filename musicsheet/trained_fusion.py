@@ -6,6 +6,8 @@ import copy
 from scipy.optimize import linear_sum_assignment
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
+from musicsheet.key import sung_scale,snap_to_scale
 
 def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -107,8 +109,9 @@ def retime(notes,members,min_length=.03):
 def infer(model_dir,baseline,rosvot,game,vocal_features,probabilities,lyrics):
     model_dir=Path(model_dir);meta=read(model_dir/'model.json');models=joblib.load(model_dir/'scorers.joblib')['models']
     sources=[read(p)['notes'] for p in [baseline,rosvot,game]]
-    cs=build_candidates(sources,tolerance=meta['merge_tolerance_s'],median_anchor=meta['median_anchor'])
     with np.load(vocal_features) as z:v={k:z[k] for k in z.files}
+    tonic=sung_scale(v);sources=[snap_to_scale(notes,v,tonic) for notes in sources]
+    cs=build_candidates(sources,tolerance=meta['merge_tolerance_s'],median_anchor=meta['median_anchor'])
     with np.load(probabilities) as z:p,b=z['pitch'],z['boundaries']
     if len(v['times_s'])!=p.shape[1] or b.shape[1]!=p.shape[1]:raise ValueError('Acoustic and probability clocks differ')
     X=features(cs,sources,v,p,b,read(lyrics));score=np.mean([m.predict_proba(X)[:,1] for m in models],axis=0) if cs else []

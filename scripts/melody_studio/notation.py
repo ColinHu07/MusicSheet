@@ -14,6 +14,7 @@ from musicsheet.rhythm import (
     DIV, BAR, musicxml, read_musicxml, refine_phase, quantize_rhythm, _notation_triplet_contexts)
 from musicsheet.midi import midi_bytes
 from musicsheet.audio import sha256
+from musicsheet.key import sung_scale
 from musicsheet.learned_rhythm import RhythmModel
 
 # One octave of tempos. Audio alone rarely tells 72 from 144 BPM, so faster songs are written in half time.
@@ -71,30 +72,37 @@ def estimate_grid(features, bpm=None):
 
 
 def find_downbeat(features, bpm, beat_phase):
-    """Time of the first bar line, assuming 4/4: the beat where the harmony changes most."""
+    """Time of the first bar line, assuming 4/4: where chords change and the bass comes in."""
     times = np.asarray(features['times_s'], float)
     chroma = np.asarray(features['chroma'], float)
     if chroma.shape[0] != len(times):
         chroma = chroma.T
     period = 60/bpm
-    beats = np.arange(beat_phase, times[-1]-period, period)
+    beats = np.arange(beat_phase, times[-1]-2*period, period)
     if len(beats) < 32:
         return float(beat_phase), dict(applied=False, reason='recording too short')
-    def mean_chroma(start, end):
-        a = np.searchsorted(times, beats+start)
-        z = np.maximum(np.searchsorted(times, beats+end), a+1)
-        total = np.vstack([np.zeros(chroma.shape[1]), np.cumsum(chroma, axis=0)])
-        z = np.minimum(z, len(times))
-        mean = (total[z]-total[np.minimum(a, z-1)])/np.maximum(z-np.minimum(a, z-1), 1)[:, None]
-        return mean/np.maximum(np.linalg.norm(mean, axis=1, keepdims=True), 1e-9)
-    before = mean_chroma(-.95*period, -.03)
-    after = mean_chroma(.03, .95*period)
-    change = 1-(before*after).sum(axis=1)
-    change[0] = np.nan  # No full beat of audio precedes the first one.
-    scores = [float(np.nanmean(change[k::4])) for k in range(4)]
-    if max(scores)-min(scores) < 1e-6:
-        return float(beat_phase), dict(applied=False, reason='no harmonic change')
-    return float(beat_phase+period*int(np.argmax(scores))), dict(applied=True, harmonic_change_by_beat=scores)
+    def mean(values, start, end):
+        total = np.vstack([np.zeros(values.shape[1]), np.cumsum(values, axis=0)])
+        a = np.clip(np.searchsorted(times, beats+start), 0, len(times)-1)
+        z = np.clip(np.searchsorted(times, beats+end), a+1, len(times))
+        return (total[z]-total[a])/(z-a)[:, None]
+    def unit(values):
+        return values/np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-9)
+    # Two beats either side: one beat alone mistakes a pushed chord or passing note for the change.
+    evidence = [1-(unit(mean(chroma, -2*period, -.03))*unit(mean(chroma, .03, 2*period))).sum(axis=1)]
+    if 'log_mel' in features:
+        bass = np.asarray(features['log_mel'], float)[:, :6]
+        rise = np.r_[0, np.maximum(np.diff(bass, axis=0), 0).mean(axis=1)]
+        evidence += [mean(rise[:, None], -.05, .08)[:, 0], mean(bass.mean(axis=1)[:, None], 0, period/2)[:, 0]]
+    scores = np.zeros(4)
+    for values in evidence:
+        values = values[4:]  # No full bar of audio precedes the first beats.
+        if values.std() > 1e-6:
+            scores += [values[(k-4) % 4::4].mean()/values.std() for k in range(4)]
+    if np.ptp(scores) < .05:
+        return float(beat_phase), dict(applied=False, reason='no chord or bass change')
+    scores -= scores.mean()
+    return float(beat_phase+period*int(np.argmax(scores))), dict(applied=True, bar_line_evidence_by_beat=scores.tolist())
 
 
 def score_origin(notes, features, grid):
@@ -146,6 +154,35 @@ def phrase_dynamics(notes, features_dir, bpm):
         source_features_sha256=sha256(path),written_to_musicxml=True,timing_changed=False,groups=records)
 
 
+def follow_singer(notes, bpm, origin, reach=4., coherence=.4, limit=.15):
+    """Take out how far the voice runs ahead of or behind the eighth-note pulse around each note.
+
+    refine_phase corrects one average offset for the song; singers drift from phrase to phrase.
+    Only the times used for writing rhythm change. reach and limit are in beats.
+    """
+    if not notes:
+        return []
+    period = 60/bpm
+    starts = np.array([n['start_s'] for n in notes])
+    pulse = np.exp(4j*np.pi*(starts-origin)/period)
+    moved = []
+    for note, start in zip(notes, starts):
+        weight = np.exp(-.5*((starts-start)/(reach*period))**2)
+        weight[weight < .01] = 0
+        mean = (weight*pulse).sum()/weight.sum()
+        steady = abs(mean) >= coherence and (weight > .1).sum() >= 6
+        lag = float(np.clip(np.angle(mean)/(4*np.pi), -limit, limit)*period) if steady else 0.
+        moved.append(dict(note, start_s=note['start_s']-lag, end_s=note['end_s']-lag))
+    earliest = min(origin, float(starts[0]))
+    for note in moved:
+        note['start_s'] = max(note['start_s'], earliest)
+        earliest = note['start_s']+.03
+    for note, following in zip(moved, moved[1:]):
+        note['end_s'] = min(max(note['end_s'], note['start_s']+.03), following['start_s'])
+    moved[-1]['end_s'] = max(moved[-1]['end_s'], moved[-1]['start_s']+.03)
+    return moved
+
+
 def arrange(raw, features, duration):
     with np.load(features/'audio_features.npz') as z:
         grid = estimate_grid(z)
@@ -156,13 +193,19 @@ def arrange(raw, features, duration):
                 [6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17]]
     _, tonic, minor = max((float(np.corrcoef(chroma,np.roll(profile,k))[0,1]), k, mode)
                           for mode,profile in enumerate(profiles) for k in range(12))
-    fifths = [0,-5,2,-3,4,-1,6,1,-4,3,-2,5][(tonic+3*minor)%12]
+    tonic = (tonic+3*minor)%12
+    if (features/'vocal_features.npz').is_file():
+        with np.load(features/'vocal_features.npz') as z:
+            sung = sung_scale(z)
+        # The sung pitches settle the key better than the backing track's chroma.
+        tonic = tonic if sung is None else sung
+    fifths = [0,-5,2,-3,4,-1,6,1,-4,3,-2,5][tonic]
     bpm = grid['bpm']
     shift = max(0,12*math.ceil((55-min((n['midi'] for n in raw),default=55))/12))
     voiced,_ = phrase_dynamics([dict(n,midi=n['midi']+shift) for n in raw],features,bpm)
     model_dir = ROOT/'checkpoints/rhythm_network_r01_20261031_run3'
     strength = json.loads((model_dir/'FROZEN_BEFORE_EVALUATION.json').read_text())['decoder_strength']
-    quantized,_ = quantize_rhythm(voiced,bpm,phase,RhythmModel(model_dir),strength)
+    quantized,_ = quantize_rhythm(follow_singer(voiced,bpm,phase),bpm,phase,RhythmModel(model_dir),strength)
     notes = [dict(id=f'n{i}',start=n['tick_start'],end=n['tick_end'],pitch=n['midi'],
                   velocity=n.get('velocity',80)) for i,n in enumerate(quantized)]
     return dict(bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,

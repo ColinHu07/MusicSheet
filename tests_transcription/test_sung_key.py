@@ -1,0 +1,34 @@
+import numpy as np
+import pytest
+
+from musicsheet.key import MAJOR, snap_to_scale, sung_scale
+
+
+def voice(pitches, seconds=.5, rate=50):
+    midi = np.repeat(np.asarray(pitches, float), int(seconds*rate))
+    return dict(times_s=np.arange(len(midi))/rate, rmvpe_midi=midi, rmvpe_voiced=np.ones(len(midi)))
+
+
+@pytest.mark.parametrize('tonic', range(12))
+def test_scale_is_found_in_every_key(tonic):
+    assert sung_scale(voice([60+tonic+d for d in MAJOR]*3)) == tonic
+
+
+def test_scale_needs_enough_singing():
+    assert sung_scale(voice([60])) is None
+
+
+@pytest.mark.parametrize('measured, expected', [(61.6, 62), (60.4, 60), (72.4, 60)])
+def test_off_scale_note_moves_towards_the_measured_pitch(measured, expected):
+    vocal = voice([measured])
+    notes = snap_to_scale([dict(start_s=0., end_s=.5, midi=61)], vocal, 0)
+    assert notes[0]['midi'] == expected
+    assert notes[0]['midi_before_key'] == 61
+
+
+def test_notes_in_the_scale_and_inputs_are_untouched():
+    notes = [dict(start_s=0., end_s=.5, midi=60), dict(start_s=.5, end_s=1., midi=61)]
+    before = [dict(n) for n in notes]
+    assert snap_to_scale(notes, voice([60, 61]), 0)[0] == before[0]
+    assert snap_to_scale(notes, voice([60, 61]), None) == before
+    assert notes == before
