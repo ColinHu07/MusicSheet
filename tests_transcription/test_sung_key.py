@@ -20,7 +20,9 @@ def test_scale_needs_enough_singing():
 
 @pytest.mark.parametrize('measured, expected', [(61.6, 62), (60.4, 60), (72.4, 60)])
 def test_off_scale_note_moves_towards_the_measured_pitch(measured, expected):
-    vocal = voice([measured])
+    vocal = voice([60, 62, 64, 65, 67, 69, 71]*8)
+    vocal['rmvpe_midi'][:25] = np.r_[np.full(5, 61.), np.full(20, measured)]
+    vocal['rmvpe_midi'][5:25] += np.tile([-.3, .3], 10)*(measured < 70)
     notes = snap_to_scale([dict(start_s=0., end_s=.5, midi=61)], vocal, 0)
     assert notes[0]['midi'] == expected
     assert notes[0]['midi_before_key'] == 61
@@ -29,6 +31,15 @@ def test_off_scale_note_moves_towards_the_measured_pitch(measured, expected):
 def test_notes_in_the_scale_and_inputs_are_untouched():
     notes = [dict(start_s=0., end_s=.5, midi=60), dict(start_s=.5, end_s=1., midi=61)]
     before = [dict(n) for n in notes]
-    assert snap_to_scale(notes, voice([60, 61]), 0)[0] == before[0]
+    vocal = voice([60, 61]+[60, 62, 64, 65, 67, 69, 71]*8)
+    assert snap_to_scale(notes, vocal, 0)[0] == before[0]
     assert snap_to_scale(notes, voice([60, 61]), None) == before
     assert notes == before
+
+
+def test_a_repeated_firm_accidental_stays():
+    phrase = [60, 62, 64, 65, 67, 69, 70, 71]
+    notes = [dict(start_s=3., end_s=3.5, midi=70), dict(start_s=0., end_s=.5, midi=61)]
+    snapped = snap_to_scale(notes, voice(phrase*4), 0)
+    assert snapped[0]['midi'] == 70
+    assert snapped[1]['midi'] in (60, 62)
