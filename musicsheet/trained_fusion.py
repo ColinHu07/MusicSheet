@@ -80,12 +80,29 @@ def select(candidates,scores,threshold):
         # Competing pitches at effectively the same onset are alternatives.
         if any(abs(n['start_s']-q[0]['note']['start_s'])<.065 for q in chosen):continue
         chosen.append((c,p))
-    out=[]
+    out=[];members=[]
     for c,p in sorted(chosen,key=lambda q:q[0]['note']['start_s']):
-        n=copy.deepcopy(c['note']);n['fusion_score']=p;n['fusion_sources']=sorted(c['members']);n['quantized']=False
+        n=copy.deepcopy(c['note']);n['fusion_score']=p;n['fusion_sources']=sorted(c['members']);n['quantized']=False;members.append(c['members'])
         if out and out[-1]['end_s']>n['start_s']:out[-1]['end_s']=n['start_s']
         out.append(n)
-    return out
+    return retime(out,members)
+
+# ROSVOT places attacks early: median 41 ms on 17 development songs, 51 ms on CSD.
+ROSVOT='1';ROSVOT_LEAD_S=.045
+
+def retime(notes,members,min_length=.03):
+    """Take attack times from the unbiased models. Runs after selection, so scorer inputs are unchanged."""
+    out=[]
+    for n,m in zip(notes,members):
+        others=[q['start_s'] for k,q in m.items() if k!=ROSVOT]
+        start=float(np.median(others)) if others else m[ROSVOT]['start_s']+ROSVOT_LEAD_S
+        out.append((dict(n,start_s=min(start,n['end_s']-min_length) if n['end_s']-min_length>n['start_s'] else n['start_s']),n['start_s']))
+    out.sort(key=lambda q:q[0]['start_s'])
+    for (a,_),(b,old_start) in zip(out,out[1:]):
+        # Legato notes stay legato; others only lose any overlap.
+        if a['end_s']>=min(old_start,b['start_s']) and a['start_s']<old_start:a['end_s']=b['start_s']
+    out=[n for n,_ in out]
+    return [n for n in out if n['end_s']>n['start_s']]
 
 def infer(model_dir,baseline,rosvot,game,vocal_features,probabilities,lyrics):
     model_dir=Path(model_dir);meta=read(model_dir/'model.json');models=joblib.load(model_dir/'scorers.joblib')['models']
