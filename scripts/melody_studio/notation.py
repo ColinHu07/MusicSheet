@@ -185,6 +185,19 @@ def follow_singer(notes, bpm, origin, reach=4., coherence=.4, limit=.15):
     return moved
 
 
+def violin_shift(pitches):
+    """Octaves up, in semitones: nothing below the open G string, and the middle of the tune at G4 or higher.
+
+    A low singer copied as sung would keep the violin on its lowest string.
+    """
+    if not len(pitches):
+        return 0
+    shift = max(0, 12*math.ceil((55-min(pitches))/12))
+    if np.median(pitches)+shift < 67 and max(pitches)+shift+12 <= 93:
+        shift += 12
+    return shift
+
+
 def arrange(raw, features, duration):
     with np.load(features/'audio_features.npz') as z:
         grid = estimate_grid(z)
@@ -210,7 +223,7 @@ def arrange(raw, features, duration):
         tonic = tonic if sung is None else sung
     fifths = [0,-5,2,-3,4,-1,6,1,-4,3,-2,5][tonic]
     bpm = grid['bpm']
-    shift = max(0,12*math.ceil((55-min((n['midi'] for n in raw),default=55))/12))
+    shift = violin_shift([n['midi'] for n in raw])
     voiced,_ = phrase_dynamics([dict(n,midi=n['midi']+shift) for n in raw],features,bpm)
     aligned = follow_singer([dict(n,start_s=m['start_s'],end_s=m['end_s']) for n,m in zip(voiced,moved)],bpm,phase)
     if sounds_ternary(aligned,bpm,phase):

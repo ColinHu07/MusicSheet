@@ -99,3 +99,11 @@ def test_free_rhythm_is_left_alone():
     notes = [dict(start_s=float(s), end_s=float(s)+.1, midi=60) for s in starts]
     moved = notation.follow_singer(notes, 120, 0., coherence=.9)
     assert [n['start_s'] for n in moved] == [n['start_s'] for n in notes]
+
+
+def test_violin_register():
+    assert notation.violin_shift([68, 70, 72]) == 0
+    assert notation.violin_shift([55, 60, 63, 68]) == 12      # playable, but mostly on the lowest string
+    assert notation.violin_shift([50, 70, 72, 74]) == 12      # nothing below G3
+    assert notation.violin_shift([55, 60, 63, 84]) == 0       # an octave up would be too high
+    assert notation.violin_shift([]) == 0
