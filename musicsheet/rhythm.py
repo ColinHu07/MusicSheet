@@ -291,8 +291,9 @@ def _notation_triplet_contexts(notes):
     return sorted(contexts.values(),key=lambda c:c['start'])
 
 
-def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts=None):
-    """Write one violin part; identical-pitch attacks are never tied together."""
+def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts=None,key_changes=()):
+    """Write one violin part; identical-pitch attacks are never tied together. key_changes: (bar index, fifths) pairs."""
+    key_changes=dict(key_changes)
     root=ET.Element('score-partwise',version='4.0')
     _add(_add(root,'work'),'work-title',title+' - violin melody')
     _add(_add(root,'identification'),'creator','Local audio-derived melody; rhythm interpretation v3',type='arranger')
@@ -317,6 +318,9 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
             direction=_add(measure,'direction',placement='above')
             _add(_add(direction,'direction-type'),'words',f'Quarter note = {bpm:g}; provisional 4/4')
             _add(direction,'sound',tempo=f'{bpm:.9f}')
+        elif key_changes.get(bar,key_fifths)!=key_fifths:
+            key_fifths=key_changes[bar]
+            _add(_add(_add(measure,'attributes'),'key'),'fifths',key_fifths)
         active=[(i,n) for i,n in enumerate(notes) if n['tick_end']>left and n['tick_start']<right]
         cursor=left
         fragments=[]
