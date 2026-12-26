@@ -27,7 +27,15 @@ const base = () => '/api/projects/' + project.id + '/';
 const rate = () => Number($('speed').value);
 const step = () => Number($('step').value);
 const byId = () => score?.notes.find(n => n.id === selected);
-const startSec = tick => score.phase + tick * 60 / (ticksPerBeat * score.bpm);
+// score.beats lines the recording up with a steady clock when the song's tempo drifts.
+const bend = (t, from, to) => {
+  const k = score.beats;
+  if (!k || k.length < 2) return t;
+  let i = 0;
+  while (i < k.length - 2 && k[i+1][from] <= t) i++;
+  return k[i][to] + (t - k[i][from]) * (k[i+1][to] - k[i][to]) / (k[i+1][from] - k[i][from]);
+};
+const startSec = tick => bend(score.phase + tick * 60 / (ticksPerBeat * score.bpm), 1, 0);
 const time = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 const endSec = () => Math.max(score.duration, startSec(score.notes.at(-1)?.end || 0));
 const pitchName = m => (score.fifths > 0 ? ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'] :
@@ -373,7 +381,7 @@ $('undo').onclick=()=>{if(past.length)save(...past.at(-1),'undo')};
 $('redo').onclick=()=>{if(future.length)save(...future.at(-1),'redo')};
 $('delete').onclick=()=>{const i=score.notes.findIndex(n=>n.id===selected);save(score.notes.filter(n=>n.id!==selected),score.notes[i+1]?.id||score.notes[i-1]?.id)};
 $('insert').onclick=()=>{
-  const t=Math.max(0,Math.round((pos-score.phase)*score.bpm*ticksPerBeat/(60*step()))*step());
+  const t=Math.max(0,Math.round((bend(pos,0,1)-score.phase)*score.bpm*ticksPerBeat/(60*step()))*step());
   const near=byId();const start=near && Math.abs(pos-startSec(near.start))<.001?near.start:t;
   const note={id:crypto.randomUUID(),pitch:near?.pitch??72,start,end:start+step(),velocity:near?.velocity??80};
   const notes=score.notes.map(n=>$('ripple').checked && n.start>=start?{...n,start:n.start+step(),end:n.end+step()}:n);

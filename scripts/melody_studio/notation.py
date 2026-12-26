@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from musicsheet.rhythm import (
     DIV, BAR, musicxml, read_musicxml, refine_phase, quantize_rhythm, _notation_triplet_contexts)
+from musicsheet.beat_map import beat_map, to_steady
+from musicsheet.simple_rhythm import sounds_ternary, write_rhythm
 from musicsheet.midi import midi_bytes
 from musicsheet.audio import sha256
 from musicsheet.key import sung_scale
@@ -186,7 +188,14 @@ def follow_singer(notes, bpm, origin, reach=4., coherence=.4, limit=.15):
 def arrange(raw, features, duration):
     with np.load(features/'audio_features.npz') as z:
         grid = estimate_grid(z)
-        phase = score_origin(raw, z, grid) if raw else 0
+        beats = beat_map(z['times_s'], z['onset_flux'], grid['bpm']) if raw else None
+        steady = z
+        if beats:
+            # Everything below works on a clock where the song keeps one tempo.
+            steady = dict(z, times_s=to_steady(z['times_s'], beats))
+            grid = estimate_grid(steady, grid['bpm'])
+        moved = [dict(n, start_s=float(to_steady(n['start_s'], beats)), end_s=float(to_steady(n['end_s'], beats))) for n in raw]
+        phase = score_origin(moved, steady, grid) if raw else 0
         chroma = z['chroma']
         chroma = chroma.mean(axis=1 if chroma.shape[0] == 12 else 0)
     profiles = [[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],
@@ -203,12 +212,16 @@ def arrange(raw, features, duration):
     bpm = grid['bpm']
     shift = max(0,12*math.ceil((55-min((n['midi'] for n in raw),default=55))/12))
     voiced,_ = phrase_dynamics([dict(n,midi=n['midi']+shift) for n in raw],features,bpm)
-    model_dir = ROOT/'checkpoints/rhythm_network_r01_20261031_run3'
-    strength = json.loads((model_dir/'FROZEN_BEFORE_EVALUATION.json').read_text())['decoder_strength']
-    quantized,_ = quantize_rhythm(follow_singer(voiced,bpm,phase),bpm,phase,RhythmModel(model_dir),strength)
+    aligned = follow_singer([dict(n,start_s=m['start_s'],end_s=m['end_s']) for n,m in zip(voiced,moved)],bpm,phase)
+    if sounds_ternary(aligned,bpm,phase):
+        model_dir = ROOT/'checkpoints/rhythm_network_r01_20261031_run3'
+        strength = json.loads((model_dir/'FROZEN_BEFORE_EVALUATION.json').read_text())['decoder_strength']
+        quantized,_ = quantize_rhythm(aligned,bpm,phase,RhythmModel(model_dir),strength)
+    else:
+        quantized = write_rhythm(aligned,bpm,phase)
     notes = [dict(id=f'n{i}',start=n['tick_start'],end=n['tick_end'],pitch=n['midi'],
                   velocity=n.get('velocity',80)) for i,n in enumerate(quantized)]
-    return dict(bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,
+    return dict(bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,beats=beats,
                 contexts=_notation_triplet_contexts(quantized),notes=notes,
                 review_ids=[f'n{i}' for i,n in enumerate(quantized) if n.get('extra_review')])
 

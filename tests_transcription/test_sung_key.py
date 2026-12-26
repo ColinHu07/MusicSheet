@@ -43,3 +43,21 @@ def test_a_repeated_firm_accidental_stays():
     snapped = snap_to_scale(notes, voice(phrase*4), 0)
     assert snapped[0]['midi'] == 70
     assert snapped[1]['midi'] in (60, 62)
+
+
+def test_accidental_needs_the_band():
+    from musicsheet.key import held_accidentals
+    vocal = voice([60, 62, 64, 65, 67, 70, 69, 71]*4)
+    band = np.ones(12)
+    assert held_accidentals(vocal, 0, band) == {10}
+    band[10] = .5
+    assert held_accidentals(vocal, 0, band) == set()
+
+
+def test_only_lone_octave_jumps_move():
+    from musicsheet.key import settle_octaves
+    def line(*pitches):
+        return [dict(start_s=i*.5, end_s=i*.5+.5, midi=p) for i, p in enumerate(pitches)]
+    assert [n['midi'] for n in settle_octaves(line(68, 68, 53, 68, 70))] == [68, 68, 65, 68, 70]
+    chorus = line(60, 62, 60, 72, 74, 72, 74, 72)
+    assert settle_octaves(chorus) == chorus

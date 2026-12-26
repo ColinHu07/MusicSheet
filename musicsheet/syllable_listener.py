@@ -12,10 +12,10 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks
-if __package__:from .key import MAJOR,sung_scale,snap_to_scale,held_accidentals
+if __package__:from .key import MAJOR,sung_scale,snap_to_scale,settle_octaves,held_accidentals
 else:
     import sys;sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-    from musicsheet.key import MAJOR,sung_scale,snap_to_scale,held_accidentals
+    from musicsheet.key import MAJOR,sung_scale,snap_to_scale,settle_octaves,held_accidentals
 
 ROOT=Path(__file__).resolve().parents[1]
 BACKEND=Path(os.environ.get('MUSICSHEET_BACKEND_ROOT',ROOT))
@@ -193,7 +193,7 @@ def game_pitch(frames,on,en,sessions,step=20.,ctx=3.):
 def choose_pitch(song,on,en,game,m):
     v=song['vocal'];t=v['times_s'];vo=(v['rmvpe_voiced']>.5)&(v['rmvpe_midi']>0);raw=v['rmvpe_midi']
     mi=raw-(float(np.angle(np.exp(2j*np.pi*raw[vo]).mean())/2/np.pi) if vo.any() else 0);tonic=sung_scale(v)
-    scale=None if tonic is None else {(tonic+d)%12 for d in MAJOR}|held_accidentals(v,tonic);out=[]
+    scale=None if tonic is None else {(tonic+d)%12 for d in MAJOR}|held_accidentals(v,tonic,song.get('band'));out=[]
     dist=lambda x,p:abs((x-p+6)%12-6)
     for i,(a,e) in enumerate(zip(on,en)):
         q=mi[(t>=a)&(t<e)&vo]
@@ -214,7 +214,7 @@ def choose_pitch(song,on,en,game,m):
             s=float(linear(np.array(f,float),m,'pitch'))
             if best is None or s>best[0]:best=(s,min((x for _,x in members),key=lambda x:abs(x-g)))
         out.append(int(round(best[1])))
-    return snap_to_scale([dict(start_s=a,end_s=e,midi=p) for a,e,p in zip(on,en,out)],v,tonic)
+    return settle_octaves(snap_to_scale([dict(start_s=a,end_s=e,midi=p) for a,e,p in zip(on,en,out)],v,tonic,song.get('band')))
 
 def listen(song,m,sessions):
     """song: frames, vocal, phone_t, phone_p, syllables, rosvot, game (note lists). Returns one note per sung syllable."""
@@ -242,8 +242,9 @@ def main():
     work=a.work;frames=merge_clips(work,read(work/'audio_manifest.json'));wav,_=librosa.load(work/'track/audio/vocals.wav',sr=16000,mono=True)
     mel=log_mel(wav);n=len(frames['f0']);frames['mel']=np.pad(mel,((0,max(0,n-len(mel))),(0,0)),mode='edge')[:n]
     with np.load(work/'track/features/vocal_features.npz') as z:vocal={k:z[k] for k in z.files}
+    with np.load(work/'track/features/audio_features.npz') as z:band=z['chroma'].mean(axis=1 if z['chroma'].shape[0]==12 else 0)
     with np.load(work/'lyrics/track/phonetics.npz') as z:pt,pp=z['times_s'],z['probabilities'].astype('f4')
-    song=dict(frames=frames,vocal=vocal,phone_t=pt,phone_p=pp,syllables=read(work/'lyrics/track/syllable_alignment.json')['syllables'],
+    song=dict(frames=frames,vocal=vocal,band=band,phone_t=pt,phone_p=pp,syllables=read(work/'lyrics/track/syllable_alignment.json')['syllables'],
         rosvot=read(work/'rosvot_vocals.json')['notes'],game=read(work/'game_medium_vocals.json')['notes'])
     notes=listen(song,load_model(a.model),game_sessions())
     a.out.write_text(json.dumps(dict(notes=notes,reference_used_at_inference=False,model=a.model.name),ensure_ascii=False,allow_nan=False),encoding='utf-8');print(f'Saved {len(notes)} notes to {a.out}')
