@@ -107,3 +107,13 @@ def test_violin_register():
     assert notation.violin_shift([50, 70, 72, 74]) == 12      # nothing below G3
     assert notation.violin_shift([55, 60, 63, 84]) == 0       # an octave up would be too high
     assert notation.violin_shift([]) == 0
+
+
+def test_key_change_is_written_at_its_bar():
+    import xml.etree.ElementTree as ET
+    notes = [dict(id=f'n{i}', start=i*48, end=i*48+48, pitch=69, velocity=80) for i in range(16)]
+    score = dict(bpm=120, phase=0., fifths=-4, contexts=[], notes=notes, key_changes=[[2, 2]])
+    measures = ET.fromstring(notation.engrave(score, 'x')).findall('part/measure')
+    assert [m.findtext('attributes/key/fifths') for m in measures] == ['-4', None, '2', None]
+    assert measures[0].find('note/accidental').text == 'natural'
+    assert measures[2].find('note/accidental') is None

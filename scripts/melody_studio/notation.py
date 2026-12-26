@@ -16,7 +16,7 @@ from musicsheet.beat_map import beat_map, to_steady
 from musicsheet.simple_rhythm import sounds_ternary, write_rhythm
 from musicsheet.midi import midi_bytes
 from musicsheet.audio import sha256
-from musicsheet.key import sung_scale
+from musicsheet.key import key_sections, sung_scale
 from musicsheet.learned_rhythm import RhythmModel
 
 # One octave of tempos. Audio alone rarely tells 72 from 144 BPM, so faster songs are written in half time.
@@ -216,13 +216,18 @@ def arrange(raw, features, duration):
     _, tonic, minor = max((float(np.corrcoef(chroma,np.roll(profile,k))[0,1]), k, mode)
                           for mode,profile in enumerate(profiles) for k in range(12))
     tonic = (tonic+3*minor)%12
+    sections = []
     if (features/'vocal_features.npz').is_file():
         with np.load(features/'vocal_features.npz') as z:
             sung = sung_scale(z)
+            sections = key_sections(z)
         # The sung pitches settle the key better than the backing track's chroma.
         tonic = tonic if sung is None else sung
-    fifths = [0,-5,2,-3,4,-1,6,1,-4,3,-2,5][tonic]
+    signature = [0,-5,2,-3,4,-1,6,1,-4,3,-2,5]
+    fifths = signature[sections[0][1]] if len(sections) > 1 else signature[tonic]
     bpm = grid['bpm']
+    # A new key is written at the bar line nearest to where the singing changes.
+    changes = [[max(1, round((float(to_steady(start, beats))-phase)*bpm/240)), signature[k]] for start, k in sections[1:]]
     shift = violin_shift([n['midi'] for n in raw])
     voiced,_ = phrase_dynamics([dict(n,midi=n['midi']+shift) for n in raw],features,bpm)
     aligned = follow_singer([dict(n,start_s=m['start_s'],end_s=m['end_s']) for n,m in zip(voiced,moved)],bpm,phase)
@@ -234,7 +239,7 @@ def arrange(raw, features, duration):
         quantized = write_rhythm(aligned,bpm,phase)
     notes = [dict(id=f'n{i}',start=n['tick_start'],end=n['tick_end'],pitch=n['midi'],
                   velocity=n.get('velocity',80)) for i,n in enumerate(quantized)]
-    return dict(bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,beats=beats,
+    return dict(bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,beats=beats,key_changes=changes,
                 contexts=_notation_triplet_contexts(quantized),notes=notes,
                 review_ids=[f'n{i}' for i,n in enumerate(quantized) if n.get('extra_review')])
 
@@ -295,7 +300,8 @@ def engrave(score, title):
     flagged=set(score.get('review_ids',[]))
     events = [dict(tick_start=n['start'],tick_end=n['end'],midi=n['pitch'],velocity=n['velocity'],
                    extra_review=n['id'] in flagged) for n in notes]
-    return musicxml(events,score['bpm'],score['phase'],title,key_fifths=score['fifths'],triplet_contexts=groups)
+    return musicxml(events,score['bpm'],score['phase'],title,key_fifths=score['fifths'],triplet_contexts=groups,
+                    key_changes=score.get('key_changes') or ())
 
 
 def midi(score):

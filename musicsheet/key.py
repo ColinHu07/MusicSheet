@@ -17,6 +17,60 @@ def sung_scale(vocal):
     return int(np.argmax([sum(held[(k+d) % 12] for d in MAJOR) for k in range(12)]))
 
 
+def key_sections(vocal, change=30., stray=.12):
+    """[(start second, major tonic)] through the song. Pop songs often lift the last chorus or change key before the first.
+
+    change is how much log-likelihood a new key must gain; stray is the share of steady singing expected off the scale.
+    """
+    whole = sung_scale(vocal)
+    if whole is None:
+        return []
+    times = np.asarray(vocal['times_s'], float)
+    midi = np.nan_to_num(np.asarray(vocal['rmvpe_midi'], float))
+    pitch = np.round(midi).astype(int)
+    held = (np.asarray(vocal['rmvpe_voiced']) > .5) & (midi > 0) & (abs(midi-pitch) < .35)
+    seconds = int(times[-1])+1
+    sung = np.zeros((seconds, 12))  # tenths of a second on each pitch class
+    np.add.at(sung, (np.minimum(times[held].astype(int), seconds-1), pitch[held] % 12), np.median(np.diff(times))/.1)
+    inside = np.array([[(q-k) % 12 in MAJOR for q in range(12)] for k in range(12)])
+    fit = sung@np.where(inside, np.log((1-stray)/7), np.log(stray/5)).T
+    score, back = fit[0].copy(), []
+    for row in fit[1:]:
+        best = int(score.argmax())
+        stay = score >= score[best]-change
+        back.append(np.where(stay, np.arange(12), best))
+        score = np.where(stay, score, score[best]-change)+row
+    k = int(score.argmax())
+    path = [k]
+    for row in back[::-1]:
+        k = int(row[k])
+        path.append(k)
+    path = path[::-1]
+    if len(set(path)) == 1:
+        return [(0., whole)]
+    return [(float(i), path[i]) for i in range(seconds) if not i or path[i] != path[i-1]]
+
+
+def section_scales(vocal, band=None):
+    """[(start second, tonic, pitch classes in use)] for each key section. band: (times, chroma frames x 12) of the recording."""
+    sections = key_sections(vocal)
+    times = np.asarray(vocal['times_s'], float)
+    out = []
+    for i, (start, tonic) in enumerate(sections):
+        end = sections[i+1][0] if i+1 < len(sections) else np.inf
+        part = (times >= start) & (times < end)
+        view = {k: np.asarray(vocal[k])[part] for k in ('times_s', 'rmvpe_midi', 'rmvpe_voiced')}
+        chords = None
+        if band is not None:
+            chords = np.asarray(band[1])[(np.asarray(band[0]) >= start) & (np.asarray(band[0]) < end)].mean(axis=0)
+        out.append((start, tonic, {(tonic+d) % 12 for d in MAJOR} | held_accidentals(view, tonic, chords)))
+    return out
+
+
+def scale_at(scales, second):
+    return next((s for start, _, s in reversed(scales) if second >= start), None)
+
+
 def held_accidentals(vocal, tonic, band=None, hold_s=.1, share=.02, played=.8):
     """Off-scale pitch classes sung steadily often enough to be deliberate, such as a borrowed flat seventh.
 
@@ -37,17 +91,19 @@ def held_accidentals(vocal, tonic, band=None, hold_s=.1, share=.02, played=.8):
     return {k for k in range(12) if (k-tonic) % 12 not in MAJOR and band[k] >= played and steady[k] > 0 and steady[k] >= share*steady.sum()}
 
 
-def snap_to_scale(notes, vocal, tonic, band=None):
-    """Move each stray off-scale note one semitone, towards the measured pitch."""
-    if tonic is None:
+def snap_to_scale(notes, vocal, scales):
+    """Move each stray off-scale note one semitone, towards the measured pitch. scales: a tonic, or section_scales."""
+    if scales is None:
         return [dict(n) for n in notes]
-    scale = {(tonic+d) % 12 for d in MAJOR} | held_accidentals(vocal, tonic, band)
+    if not isinstance(scales, list):
+        scales = [(0., scales, {(scales+d) % 12 for d in MAJOR} | held_accidentals(vocal, scales))]
     times = np.asarray(vocal['times_s'])
     voiced = np.asarray(vocal['rmvpe_voiced']) > .5
     out = []
     for note in notes:
         note = dict(note)
-        if note['midi'] % 12 not in scale:
+        scale = scale_at(scales, note['start_s'])
+        if scale is not None and note['midi'] % 12 not in scale:
             start, length = note['start_s'], note['end_s']-note['start_s']
             # Skip the slide into the note and its release.
             held = (times >= start+.2*length) & (times < note['end_s']-.1*length) & voiced

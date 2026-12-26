@@ -61,3 +61,16 @@ def test_only_lone_octave_jumps_move():
     assert [n['midi'] for n in settle_octaves(line(68, 68, 53, 68, 70))] == [68, 68, 65, 68, 70]
     chorus = line(60, 62, 60, 72, 74, 72, 74, 72)
     assert settle_octaves(chorus) == chorus
+
+
+def test_key_change_is_found_and_used():
+    from musicsheet.key import key_sections, section_scales
+    first, second = [60, 62, 64, 65, 67, 69, 71]*12, [62, 64, 66, 67, 69, 71, 73]*12
+    assert key_sections(voice(first*2)) == [(0., 0)]
+    vocal = voice(first+second)
+    sections = key_sections(vocal)
+    change = vocal['times_s'][-1]/2
+    assert [k for _, k in sections] == [0, 2] and abs(sections[1][0]-change) < 3
+    notes = [dict(start_s=2., end_s=2.5, midi=66), dict(start_s=change+5, end_s=change+5.5, midi=66)]
+    snapped = snap_to_scale(notes, vocal, section_scales(vocal))
+    assert snapped[0]['midi'] in (65, 67) and snapped[1]['midi'] == 66
