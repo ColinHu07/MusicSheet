@@ -56,13 +56,21 @@ def test_tempo_is_found_without_override():
     assert notation.estimate_grid(recording(118, .3))['bpm'] == 118
 
 
-def test_origin_stays_at_or_before_the_first_note():
+def test_bar_line_holds_for_singing_that_starts_before_it():
     features = recording(120, 1.8)
     grid = notation.estimate_grid(features, 120)
-    for first in (.4, 1., 1.85, 9.):
+    for first in (.3, .8, 1.8, 9.3):
         notes = [dict(start_s=first+i*.5, end_s=first+i*.5+.4, midi=60) for i in range(20)]
         origin = notation.score_origin(notes, features, grid)
-        assert 0 <= origin <= first+.03
+        assert origin <= first
+        assert distance(origin, 1.8, 2.) < .04
+
+
+def test_offbeat_sixteenths_are_not_pulled_onto_the_eighths():
+    bpm, step = 120, .125
+    starts = [i*4*step+d*step for i in range(12) for d in (1, 3)]  # half a sixteenth-pair late: syncopation
+    notes = [dict(start_s=a, end_s=a+.1, midi=60) for a in starts]
+    assert [n['start_s'] for n in notation.follow_singer(notes, bpm, 0.)] == starts
 
 
 def test_missing_harmony_keeps_the_beat_phase():

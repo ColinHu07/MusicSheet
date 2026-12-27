@@ -11,7 +11,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from musicsheet.rhythm import (
-    DIV, BAR, musicxml, read_musicxml, refine_phase, quantize_rhythm, _notation_triplet_contexts)
+    DIV, BAR, musicxml, read_musicxml, quantize_rhythm, _notation_triplet_contexts)
 from musicsheet.beat_map import beat_map, to_steady
 from musicsheet.simple_rhythm import sounds_ternary, write_rhythm
 from musicsheet.midi import midi_bytes
@@ -108,14 +108,22 @@ def find_downbeat(features, bpm, beat_phase):
 
 
 def score_origin(notes, features, grid):
-    """Bar-one time on the source clock, aligned to the vocal pulse."""
+    """Bar-one time on the source clock, aligned to the vocal pulse.
+
+    Singing that starts before the first bar line heard gets earlier bars. Bar one may then begin before
+    the recording does (a negative time); its notes never do.
+    """
     period = 60/grid['bpm']
     first = notes[0]['start_s']
-    downbeat, evidence = find_downbeat(features, grid['bpm'], grid['beat_phase_s'])
-    # Notes sung before the first bar line need an earlier one inside the recording.
-    # When the recording starts too late for that, keep the plain beat phase.
-    origin = downbeat if evidence['applied'] and downbeat <= first else min(first, grid['beat_phase_s'])
-    return refine_phase(notes, grid['bpm'], origin)[0]
+    origin, _ = find_downbeat(features, grid['bpm'], grid['beat_phase_s'])
+    while origin > first:
+        origin -= 4*period
+    # Singers sit slightly behind or ahead of the band all song long. A larger offset is not latency.
+    pulse = np.exp(4j*np.pi*(np.array([n['start_s'] for n in notes])-origin)/period).mean()
+    late = float(np.angle(pulse)/(4*np.pi))
+    if len(notes) >= 12 and abs(pulse) >= .25 and abs(late) <= .15:
+        origin += late*period
+    return origin-4*period if origin > first else origin
 
 
 def phrase_dynamics(notes, features_dir, bpm):
@@ -159,7 +167,8 @@ def phrase_dynamics(notes, features_dir, bpm):
 def follow_singer(notes, bpm, origin, reach=4., coherence=.4, limit=.15):
     """Take out how far the voice runs ahead of or behind the eighth-note pulse around each note.
 
-    refine_phase corrects one average offset for the song; singers drift from phrase to phrase.
+    score_origin corrects one average offset for the song; singers drift from phrase to phrase.
+    More than limit is syncopation (a run of off-beat sixteenths looks the same), so it stays as sung.
     Only the times used for writing rhythm change. reach and limit are in beats.
     """
     if not notes:
@@ -173,7 +182,8 @@ def follow_singer(notes, bpm, origin, reach=4., coherence=.4, limit=.15):
         weight[weight < .01] = 0
         mean = (weight*pulse).sum()/weight.sum()
         steady = abs(mean) >= coherence and (weight > .1).sum() >= 6
-        lag = float(np.clip(np.angle(mean)/(4*np.pi), -limit, limit)*period) if steady else 0.
+        lag = float(np.angle(mean)/(4*np.pi))
+        lag = lag*period if steady and abs(lag) <= limit else 0.
         moved.append(dict(note, start_s=note['start_s']-lag, end_s=note['end_s']-lag))
     earliest = min(origin, float(starts[0]))
     for note in moved:
@@ -198,17 +208,21 @@ def violin_shift(pitches):
     return shift
 
 
+def song_clock(raw, features):
+    """Beat grid, tempo map (None when steady), the notes on the steady clock, and the time of bar one."""
+    grid = estimate_grid(features)
+    beats = beat_map(features['times_s'], features['onset_flux'], grid['bpm']) if raw else None
+    if beats:
+        # Everything after this works on a clock where the song keeps one tempo.
+        features = dict(features, times_s=to_steady(features['times_s'], beats))
+        grid = estimate_grid(features, grid['bpm'])
+    moved = [dict(n, start_s=float(to_steady(n['start_s'], beats)), end_s=float(to_steady(n['end_s'], beats))) for n in raw]
+    return grid, beats, moved, score_origin(moved, features, grid) if raw else 0
+
+
 def arrange(raw, features, duration):
     with np.load(features/'audio_features.npz') as z:
-        grid = estimate_grid(z)
-        beats = beat_map(z['times_s'], z['onset_flux'], grid['bpm']) if raw else None
-        steady = z
-        if beats:
-            # Everything below works on a clock where the song keeps one tempo.
-            steady = dict(z, times_s=to_steady(z['times_s'], beats))
-            grid = estimate_grid(steady, grid['bpm'])
-        moved = [dict(n, start_s=float(to_steady(n['start_s'], beats)), end_s=float(to_steady(n['end_s'], beats))) for n in raw]
-        phase = score_origin(moved, steady, grid) if raw else 0
+        grid, beats, moved, phase = song_clock(raw, z)
         chroma = z['chroma']
         chroma = chroma.mean(axis=1 if chroma.shape[0] == 12 else 0)
     profiles = [[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],

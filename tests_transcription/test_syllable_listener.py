@@ -75,7 +75,7 @@ def test_shipped_weights_run_and_notes_are_ordered():
 
 
 def test_a_syllable_repeated_on_one_pitch_gets_its_own_note(monkeypatch):
-    monkeypatch.setattr(L, 'detect', lambda song, m: ([1., 1.5, 2.], [.9, .8, .4]))
+    monkeypatch.setattr(L, 'detect', lambda song, m: (np.array([1., 1.5, 2.]), None, np.array([2., 1.5, -.4])))
     notes = L.listen(song(), L.load_model(), dict(bd2dur=Durations(), estimator=Pitch()))
     assert [n['midi'] for n in notes] == [60]*3
     assert [n['start_s'] for n in notes] == [1., 1.5, 2.]

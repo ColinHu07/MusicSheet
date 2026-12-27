@@ -12,10 +12,13 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks
-if __package__:from .key import section_scales,scale_at,snap_to_scale,settle_octaves
+if __package__:
+    from .key import section_scales,scale_at,snap_to_scale,settle_octaves
+    from . import rhythm_sense
 else:
     import sys;sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     from musicsheet.key import section_scales,scale_at,snap_to_scale,settle_octaves
+    from musicsheet import rhythm_sense
 
 ROOT=Path(__file__).resolve().parents[1]
 BACKEND=Path(os.environ.get('MUSICSHEET_BACKEND_ROOT',ROOT))
@@ -159,9 +162,9 @@ def chain(x,sc,bias,gapw):
 linear=lambda F,m,k:((F-m[k+'_mean'])/m[k+'_scale'])@m[k+'_coef']+float(m[k+'_bias'])
 
 def detect(song,m):
+    """Possible starts, the evidence for each and their scores from the sound."""
     t,X=network_inputs(song,m);x,F=candidates(song,t,onset_curve(X,m),m)
-    if not len(x):return [],[]
-    s=linear(F,m,'start');k=chain(x,s,float(m['chain_bias']),float(m['chain_gap']));return [float(x[i]) for i in k],[float(1/(1+np.exp(-s[i]))) for i in k]
+    return x,F,linear(F,m,'start') if len(x) else np.zeros(0)
 
 # ---- one pitch per syllable ---------------------------------------------------------------------------------------
 
@@ -216,13 +219,23 @@ def choose_pitch(song,on,en,game,m):
         out.append(int(round(best[1])))
     return settle_octaves(snap_to_scale([dict(start_s=a,end_s=e,midi=p) for a,e,p in zip(on,en,out)],v,scales))
 
-def listen(song,m,sessions):
-    """song: frames, vocal, phone_t, phone_p, syllables, rosvot, game (note lists). Returns one note per sung syllable."""
-    on,score=detect(song,m)
-    if not on:return []
-    en=syllable_ends(song['vocal'],on);notes=choose_pitch(song,on,en,game_pitch(song['frames'],on,en,sessions),m)
-    return [dict(n,velocity=82,quantized=False,fusion_score=s,uncertainty=dict(event_score=s,calibrated_probability=False,register_verified=False,
-        below_violin_range=n['midi']<55,review_recommended=s<.5)) for n,s in zip(notes,score)]
+def listen(song,m,sessions,clock=None,sense=None):
+    """song: frames, vocal, phone_t, phone_p, syllables, rosvot, game (note lists). Returns one note per sung syllable.
+
+    clock(notes) gives tempo, first bar line and beat map. With it and the rhythm_sense weights, the starts are
+    chosen a second time, now also by what fits the rest of the song.
+    """
+    x,F,score=detect(song,m)
+    def notes(score,bias,gap):
+        k=chain(x,score,float(bias),float(gap))
+        if not k:return []
+        on=[float(x[i]) for i in k];en=syllable_ends(song['vocal'],on);sure=1/(1+np.exp(-score[k]))
+        return [dict(n,velocity=82,quantized=False,fusion_score=float(s),uncertainty=dict(event_score=float(s),calibrated_probability=False,register_verified=False,
+            below_violin_range=n['midi']<55,review_recommended=bool(s<.5))) for n,s in zip(choose_pitch(song,on,en,game_pitch(song['frames'],on,en,sessions),m),sure)]
+    heard=notes(score,m['chain_bias'],m['chain_gap'])
+    if not heard or clock is None or sense is None:return heard
+    score=rhythm_sense.rescore(x,F,score,heard,clock(heard),sense)
+    return heard if score is None else notes(score,sense['chain_bias'],sense['chain_gap']) or heard
 
 # ---- running inside the studio ------------------------------------------------------------------------------------
 
@@ -246,6 +259,11 @@ def main():
     with np.load(work/'lyrics/track/phonetics.npz') as z:pt,pp=z['times_s'],z['probabilities'].astype('f4')
     song=dict(frames=frames,vocal=vocal,band=band,phone_t=pt,phone_p=pp,syllables=read(work/'lyrics/track/syllable_alignment.json')['syllables'],
         rosvot=read(work/'rosvot_vocals.json')['notes'],game=read(work/'game_medium_vocals.json')['notes'])
-    notes=listen(song,load_model(a.model),game_sessions())
-    a.out.write_text(json.dumps(dict(notes=notes,reference_used_at_inference=False,model=a.model.name),ensure_ascii=False,allow_nan=False),encoding='utf-8');print(f'Saved {len(notes)} notes to {a.out}')
+    sys.path.insert(0,str(ROOT/'scripts/melody_studio'))
+    from notation import song_clock
+    with np.load(work/'track/features/audio_features.npz') as z:sound={k:z[k] for k in z.files}
+    def clock(notes):grid,beats,_,phase=song_clock(notes,sound);return grid['bpm'],phase,beats
+    sense=rhythm_sense.load_model()
+    notes=listen(song,load_model(a.model),game_sessions(),clock,sense)
+    a.out.write_text(json.dumps(dict(notes=notes,reference_used_at_inference=False,model=a.model.name,rhythm_model=rhythm_sense.MODEL.name if sense else None),ensure_ascii=False,allow_nan=False),encoding='utf-8');print(f'Saved {len(notes)} notes to {a.out}')
 if __name__=='__main__':main()
