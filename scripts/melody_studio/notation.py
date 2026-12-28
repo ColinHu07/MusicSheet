@@ -211,10 +211,10 @@ def violin_shift(pitches):
 
 
 def in_reach(pitch):
-    """The same note in the nearest octave a violin plays comfortably: open G string to E7."""
+    """The same note in the nearest octave a violin plays comfortably: open G string to C7."""
     while pitch < 55:
         pitch += 12
-    while pitch > 100:
+    while pitch > 96:
         pitch -= 12
     return pitch
 
