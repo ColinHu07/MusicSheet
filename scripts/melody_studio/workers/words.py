@@ -38,15 +38,15 @@ def audio16(path):
     return np.frombuffer(decoded.stdout, dtype='<f4').copy()
 
 
-def more_readings(model, audio):
-    """The song read four more times: as Korean and as English, each with the windows cut in two places.
+def more_readings(model, audio, languages=('ko', 'en')):
+    """The song read again in each language it may be sung in, with the windows cut in two places.
 
     One language and one set of cuts lose whole lines, mostly in songs that mix languages. sung_words.choose
     later keeps the words whose sounds are really in the recording.
     """
     import numpy as np
     runs = []
-    for language in ('ko', 'en'):
+    for language in languages:
         for shift in (0, -12):
             rows = []
             for start in range(shift, int(np.ceil(len(audio)/16000)), 24):
@@ -135,7 +135,7 @@ def asr_stage(tracks):
              limits=['Short-window edges can duplicate or truncate words',
                      'ASR confidence is not correctness', 'Absence of text is not absence of singing',
                      'Sung repetitions, humming, rap and code switching can be omitted or mistranscribed']))
-        save(folder/'more_readings.json', dict(runs=more_readings(model, audio)))
+        save(folder/'more_readings.json', dict(runs=more_readings(model, audio, ('en',) if language == 'en' else ('ko', 'en'))))
         save(folder/'asr_lineage.json', dict(new_inference=True, script_sha256=digest(Path(__file__)),
              source_sha256=digest(source), cached_models_only=True))
 
