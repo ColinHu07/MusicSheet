@@ -77,7 +77,8 @@ def sung_words(folder, scores, ts, vocab, align_lyrics):
     for run in json.loads(source.read_text(encoding='utf-8'))['runs']:
         result = align_lyrics(run, scores, ts, vocab)
         phrases = [s for s in run['segments'] for _ in s.get('words') or []]
-        for word, phrase in zip(result['words'], phrases, strict=True):
+        assert len(phrases) == len(result['words'])
+        for word, phrase in zip(result['words'], phrases):
             word.update(phrase_logprob=phrase['avg_logprob'], phrase_repetition=phrase['compression_ratio'])
         aligned.append(result)
     save(folder/'sung_words.json', dict(choose(aligned, ts, scores, vocab), status='machine reading, unverified'))
