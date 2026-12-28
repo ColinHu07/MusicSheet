@@ -275,7 +275,7 @@ def arrange(raw, features, duration):
     else:
         quantized = as_written(voiced,bpm,phase) or write_rhythm(aligned,bpm,phase)
     notes = [dict(id=f'n{i}',start=n['tick_start'],end=n['tick_end'],pitch=n['midi'],
-                  velocity=n.get('velocity',80)) for i,n in enumerate(quantized)]
+                  velocity=n.get('velocity',80),**({'lyric':n['lyric']} if n.get('lyric') else {})) for i,n in enumerate(quantized)]
     return dict(bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,beats=beats,key_changes=changes,
                 contexts=_notation_triplet_contexts(quantized),notes=notes,
                 review_ids=[f'n{i}' for i,n in enumerate(quantized) if n.get('extra_review')])
@@ -300,6 +300,20 @@ def import_example(xml, meta):
                             pitch=n['midi'],velocity=n.get('velocity',80)) for i,n in enumerate(notes)])
 
 
+def check_lyric(lyric):
+    """A sung syllable, or a mark that the note carries on the one before."""
+    if not isinstance(lyric,dict):
+        raise ValueError('Invalid syllable.')
+    if lyric.get('held') is True:
+        return dict(held=True)
+    text = lyric.get('text')
+    if not isinstance(text,str) or not 0<len(text.strip())<=40 or not text.isprintable():
+        raise ValueError('A syllable needs 1 to 40 characters.')
+    if lyric.get('syllabic') not in ('single','begin','middle','end'):
+        raise ValueError('Invalid syllable position.')
+    return dict(text=text.strip(),syllabic=lyric['syllabic'])
+
+
 def validate(notes):
     if not isinstance(notes,list) or len(notes)>20000:
         raise ValueError('Expected a list of up to 20,000 notes.')
@@ -316,6 +330,8 @@ def validate(notes):
         if not (0<=n['start']<n['end']<=BAR*2048 and 0<=n['pitch']<=127 and 1<=n['velocity']<=127):
             raise ValueError('Check the pitch, position and length of the selected note.')
         clean.append({k:n[k] for k in ('id','start','end','pitch','velocity')})
+        if n.get('lyric') is not None:
+            clean[-1]['lyric'] = check_lyric(n['lyric'])
     clean.sort(key=lambda n:n['start'])
     if any(a['end']>b['start'] for a,b in zip(clean,clean[1:])):
         raise ValueError('These notes overlap. Shorten the previous note or enable “Shift following notes”.')
@@ -336,7 +352,7 @@ def engrave(score, title):
             groups.append(dict(start=a,end=a+24,group=str(a)))
     flagged=set(score.get('review_ids',[]))
     events = [dict(tick_start=n['start'],tick_end=n['end'],midi=n['pitch'],velocity=n['velocity'],
-                   extra_review=n['id'] in flagged) for n in notes]
+                   extra_review=n['id'] in flagged,lyric=n.get('lyric')) for n in notes]
     return musicxml(events,score['bpm'],score['phase'],title,key_fifths=score['fifths'],triplet_contexts=groups,
                     key_changes=score.get('key_changes') or ())
 
@@ -380,7 +396,7 @@ def render_pages(xml):
     # Verovio stores its default resource directory per thread on Windows.
     verovio.setDefaultResourcePath(str(Path(verovio.__file__).parent/'data'))
     toolkit=verovio.toolkit()
-    toolkit.setOptions(dict(pageWidth=2000,pageHeight=2200,scale=45,header='encoded',footer='none',
+    toolkit.setOptions(dict(pageWidth=2000,pageHeight=2200,scale=45,header='encoded',footer='none',lyricWordSpace=2.,
                             svgViewBox=True,adjustPageHeight=True,mnumInterval=1,spacingSystem=8))
     if not toolkit.loadData(xml):
         raise ValueError('Could not engrave the edited notation.')
@@ -404,6 +420,15 @@ def pdf_drawing(svg):
             i = list(parent).index(child)
             parent.remove(child)
             parent.insert(i, group)
+    # svglib measures nested tspans wrongly, which puts centred and right-aligned text in the wrong place.
+    for text in doc.iter(SVG_NS + 'text'):
+        words = [t for t in text.iter(SVG_NS + 'tspan') if (t.text or '').strip()]
+        if len(words) == 1:
+            word = words[0]
+            text.attrib.update({k: v for k, v in word.attrib.items() if k.startswith('font')})
+            text.text = word.text.strip()
+            for child in list(text):
+                text.remove(child)
     outer = list(map(float, doc.attrib['viewBox'].split()))
     for child in doc.findall(SVG_NS + 'svg'):
         box = list(map(float, child.attrib['viewBox'].split()))
@@ -411,6 +436,32 @@ def pdf_drawing(svg):
         child.set('transform', f'scale({outer[2]/box[2]} {outer[3]/box[3]})')
         child.attrib.pop('viewBox')
     return svg2rlg(BytesIO(ET.tostring(doc)))
+
+
+def korean_font():
+    """A registered font with Korean letters for the syllables, or None. The built-in PDF fonts have none."""
+    import os
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    name='StudioSyllables'
+    if name in pdfmetrics.getRegisteredFontNames():
+        return name
+    for path in (Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts/malgun.ttf',
+                 Path('/usr/share/fonts/truetype/nanum/NanumGothic.ttf'),
+                 Path('/System/Library/Fonts/Supplemental/AppleGothic.ttf'),
+                 Path('/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc')):
+        if path.is_file():
+            pdfmetrics.registerFont(TTFont(name,str(path)))
+            return name
+    return None
+
+
+def use_font(shape,font):
+    """Switch texts the standard PDF fonts cannot show to the given font."""
+    if isinstance(getattr(shape,'text',None),str) and re.search('[\u1100-\uffef]',shape.text):
+        shape.fontName=font
+    for child in getattr(shape,'contents',()):
+        use_font(child,font)
 
 
 def pdf(pages,title):
@@ -433,12 +484,15 @@ def pdf(pages,title):
         font='StudioSheetTitle'
         if font not in pdfmetrics.getRegisteredFontNames():
             pdfmetrics.registerFont(TTFont(font,str(local_font)))
+    hangul_font=korean_font()
     heading=Paragraph(escape(title),ParagraphStyle('sheetTitle',fontName=font,fontSize=15,leading=19,wordWrap='CJK'))
     _,heading_height=heading.wrap(width-50,height)
     heading_bottom=height-20-heading_height
     music_top=heading_bottom-26
     for i,page in enumerate(pages,1):
         drawing=pdf_drawing(page)
+        if hangul_font:
+            use_font(drawing,hangul_font)
         scale=min((width-50)/drawing.width,(music_top-28)/drawing.height)
         heading.drawOn(c,25,heading_bottom)
         c.setFont('Helvetica',9)

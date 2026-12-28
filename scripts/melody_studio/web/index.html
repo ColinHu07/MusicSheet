@@ -81,7 +81,8 @@
           </div>
           <div class="field-grid"><label>Bar<input id="bar" type="number" min="1" step="1" required></label><label>Beat<input id="beat" type="number" min="1" max="4.99999" step="any" required></label>
             <label>Length <span>(beats)</span><input id="length" type="number" min=".01" step="any" required></label>
-            <label>Move by<select id="step"><option value="24">⅛ note</option><option value="12" selected>1/16 note</option><option value="6">1/32 note</option><option value="16">⅛ triplet</option><option value="8">1/16 triplet</option></select></label></div>
+            <label>Move by<select id="step"><option value="24">⅛ note</option><option value="12" selected>1/16 note</option><option value="6">1/32 note</option><option value="16">⅛ triplet</option><option value="8">1/16 triplet</option></select></label>
+            <label>Syllable<input id="lyric" type="text" maxlength="40" autocomplete="off" placeholder="None"></label></div>
           <div class="pair movement"><button type="button" id="earlier">← Earlier</button><button type="button" id="later">Later →</button></div>
           <label class="check"><input id="ripple" type="checkbox">Shift following notes</label>
           <button class="primary wide">Apply changes</button>
@@ -102,6 +103,6 @@
     <label>MP3 file<input id="file" type="file" accept=".mp3,audio/mpeg" required></label><label>Language for lyric alignment<select id="language"><option value="ko">Korean / mixed Korean</option><option value="en">English</option></select></label>
     <div class="actions"><button id="cancel" type="button">Cancel</button><button class="primary" id="send">Transcribe</button></div><p id="uploadError" role="alert"></p></form></dialog>
   <footer id="credits" class="wrap" hidden>Salamander Grand Piano by Alexander Holm <span>·</span> <a href="/samples/manifest.json">CC BY 3.0 credits</a></footer>
-  <script type="module" src="/app.js?v=tempo-header"></script>
+  <script type="module" src="/app.js?v=syllables"></script>
 </body>
 </html>

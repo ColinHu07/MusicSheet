@@ -388,6 +388,14 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
                         _add(notation,'tuplet',type='start',number='1',bracket='yes')
                     if cursor+length==context['end']:
                         _add(notation,'tuplet',type='stop',number='1')
+            lyric=note.get('lyric') if note and cursor==note['tick_start'] else None
+            if lyric and lyric.get('text'):
+                sung=_add(element,'lyric',number='1')
+                # Korean sheets print every syllable on its own, without hyphens.
+                _add(sung,'syllabic','single' if '가'<=lyric['text'][0]<='힣' else lyric.get('syllabic','single'))
+                _add(sung,'text',lyric['text'])
+                following=notes[index+1].get('lyric') if index+1<len(notes) else None
+                if following and following.get('held') and lyric.get('syllabic') in ('single','end'):_add(sung,'extend')
         beam_groups=[];group=[];group_key=None
         levels={'eighth':1,'16th':2,'32nd':3,'64th':4}
         for item in beam_items:
@@ -409,6 +417,7 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
                     value='continue' if before and after else 'end' if before else 'begin' if after else 'forward hook' if i<len(group)-1 else 'backward hook'
                     beam=ET.Element('beam',number=str(level));beam.text=value
                     notation=element.find('notations')
+                    if notation is None:notation=element.find('lyric')
                     element.insert(list(element).index(notation) if notation is not None else len(element),beam)
     ET.indent(root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n'+ET.tostring(root,encoding='unicode')

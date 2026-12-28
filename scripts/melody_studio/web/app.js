@@ -64,6 +64,7 @@ function fields() {
     $('bar').value = 1 + Math.floor(n.start/ticksPerBar);
     $('beat').value = +(1 + n.start%ticksPerBar/ticksPerBeat).toFixed(5);
     $('length').value = +((n.end-n.start)/ticksPerBeat).toFixed(5);
+    $('lyric').value = n.lyric?.text || ''; $('lyric').placeholder = n.lyric?.held ? 'Held from before' : 'None';
     $('location').textContent = 'Bar ' + $('bar').value + ' · Beat ' + $('beat').value;
   } else $('location').textContent = 'Select a note on the score.';
   controls();
@@ -361,9 +362,10 @@ function applyDraft() {
   const start=Math.round((bar-1)*ticksPerBar+(beat-1)*ticksPerBeat), length=Math.round(Number($('length').value)*ticksPerBeat);
   if(!Number.isInteger(bar)||bar<1||beat<1||beat>=5||length<=0||start<0)throw Error('Check the bar, beat and positive note length.');
   const end=start+length;
-  if(start===n.start && end===n.end && pitch===n.pitch)return;
+  const text=$('lyric').value.trim(), lyric=text===(n.lyric?.text||'')?n.lyric:text?{text,syllabic:n.lyric?.syllabic||'single'}:undefined;
+  if(start===n.start && end===n.end && pitch===n.pitch && lyric===n.lyric)return;
   const delta=$('ripple').checked?end-n.end:0;
-  const changed=score.notes.map(x=>x.id===n.id?{...x,start,end,pitch}:delta && x.start>=n.end?{...x,start:x.start+delta,end:x.end+delta}:x);
+  const changed=score.notes.map(x=>x.id===n.id?{...x,start,end,pitch,lyric}:delta && x.start>=n.end?{...x,start:x.start+delta,end:x.end+delta}:x);
   return save(changed,n.id);
 }
 $('editor').onsubmit=e=>{e.preventDefault();try{applyDraft()}catch(err){showError(err)}};
@@ -391,7 +393,7 @@ $('split').onclick=()=>{
   const n=byId(),len=n.end-n.start;
   const unit=(n.start%3||n.end%3)?8:3,mid=n.start+Math.round(len/2/unit)*unit;
   if(mid<=n.start||mid>=n.end)return showError(Error('This note is too short to split on its grid.'));
-  const second={...n,id:crypto.randomUUID(),start:mid};
+  const second={...n,id:crypto.randomUUID(),start:mid,lyric:n.lyric?{held:true}:undefined};
   save([...score.notes.map(x=>x.id===n.id?{...x,end:mid}:x),second],second.id);
 };
 $('join').onclick=()=>{
