@@ -7,18 +7,18 @@
 
 Everything is read from audio-derived files that the earlier stages saved. No score, tempo or beat grid is used.
 """
-import argparse,json,os
+import argparse,json,os,sys
 from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks
 if __package__:
     from .key import section_scales,scale_at,snap_to_scale,settle_octaves
-    from . import rhythm_sense
+    from . import rhythm_sense,sheet_sense
 else:
-    import sys;sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     from musicsheet.key import section_scales,scale_at,snap_to_scale,settle_octaves
-    from musicsheet import rhythm_sense
+    from musicsheet import rhythm_sense,sheet_sense
 
 ROOT=Path(__file__).resolve().parents[1]
 BACKEND=Path(os.environ.get('MUSICSHEET_BACKEND_ROOT',ROOT))
@@ -100,6 +100,7 @@ def network(use,sizes,h=64):
     return Net()
 
 def onset_curve(X,m):
+    """Chance that a syllable starts, averaged over the networks in m."""
     import torch
     out=[]
     for i in range(int(m['nets'])):
@@ -219,23 +220,31 @@ def choose_pitch(song,on,en,game,m):
         out.append(int(round(best[1])))
     return settle_octaves(snap_to_scale([dict(start_s=a,end_s=e,midi=p) for a,e,p in zip(on,en,out)],v,scales))
 
-def listen(song,m,sessions,clock=None,sense=None):
+def listen(song,m,sessions,clock=None,sense=None,sheets=None):
     """song: frames, vocal, phone_t, phone_p, syllables, rosvot, game (note lists). Returns one note per sung syllable.
 
     clock(notes) gives tempo, first bar line and beat map. With it and the rhythm_sense weights, the starts are
-    chosen a second time, now also by what fits the rest of the song.
+    chosen a second time, now also by what fits the rest of the song. With the sheet_sense weights as well, the starts
+    are heard again by its networks and every note gets the pitch, place and length a published sheet would most likely give it.
     """
     x,F,score=detect(song,m)
-    def notes(score,bias,gap):
+    def notes(score,bias,gap,x=x,estimate=None):
         k=chain(x,score,float(bias),float(gap))
         if not k:return []
-        on=[float(x[i]) for i in k];en=syllable_ends(song['vocal'],on);sure=1/(1+np.exp(-score[k]))
+        on=[float(x[i]) for i in k];en=syllable_ends(song['vocal'],on);sure=1/(1+np.exp(-score[k]));ge=game_pitch(song['frames'],on,en,sessions)
+        if estimate is not None:estimate[:]=ge
         return [dict(n,velocity=82,quantized=False,fusion_score=float(s),uncertainty=dict(event_score=float(s),calibrated_probability=False,register_verified=False,
-            below_violin_range=n['midi']<55,review_recommended=bool(s<.5))) for n,s in zip(choose_pitch(song,on,en,game_pitch(song['frames'],on,en,sessions),m),sure)]
+            below_violin_range=n['midi']<55,review_recommended=bool(s<.5))) for n,s in zip(choose_pitch(song,on,en,ge,m),sure)]
     heard=notes(score,m['chain_bias'],m['chain_gap'])
     if not heard or clock is None or sense is None:return heard
     score=rhythm_sense.rescore(x,F,score,heard,clock(heard),sense)
-    return heard if score is None else notes(score,sense['chain_bias'],sense['chain_gap']) or heard
+    heard=heard if score is None else notes(score,sense['chain_bias'],sense['chain_gap']) or heard
+    if sheets is None or score is None:return heard
+    # Hear the starts again with the networks that learned from published sheets.
+    t,X=network_inputs(song,m);first=onset_curve(X,m);second=onset_curve(X,sheet_sense.part(sheets,'listen'));n=int(sheets['listen/nets'])
+    x,F=candidates(song,t,(first+n*second)/(n+1),m);E=sheet_sense.start_evidence(x,F,linear(F,m,'start'),heard,clock(heard),t,(first,(first+n*second)/(n+1)),sheets)
+    ge=[];final=notes(rhythm_sense.trees(sheets,'start',E),sheets['chain_bias'],sheets['chain_gap'],x,ge)
+    return sheet_sense.rewrite(final,ge,song,clock(final),sheets) if final else heard
 
 # ---- running inside the studio ------------------------------------------------------------------------------------
 
@@ -257,13 +266,13 @@ def main():
     with np.load(work/'track/features/vocal_features.npz') as z:vocal={k:z[k] for k in z.files}
     with np.load(work/'track/features/audio_features.npz') as z:band=(z['times_s'],z['chroma'] if z['chroma'].shape[1]==12 else z['chroma'].T)
     with np.load(work/'lyrics/track/phonetics.npz') as z:pt,pp=z['times_s'],z['probabilities'].astype('f4')
-    song=dict(frames=frames,vocal=vocal,band=band,phone_t=pt,phone_p=pp,syllables=read(work/'lyrics/track/syllable_alignment.json')['syllables'],
+    song=dict(frames=frames,vocal=vocal,band=band,mix=dict(times_s=band[0],chroma=band[1]),phone_t=pt,phone_p=pp,syllables=read(work/'lyrics/track/syllable_alignment.json')['syllables'],
         rosvot=read(work/'rosvot_vocals.json')['notes'],game=read(work/'game_medium_vocals.json')['notes'])
     sys.path.insert(0,str(ROOT/'scripts/melody_studio'))
     from notation import song_clock
     with np.load(work/'track/features/audio_features.npz') as z:sound={k:z[k] for k in z.files}
     def clock(notes):grid,beats,_,phase=song_clock(notes,sound);return grid['bpm'],phase,beats
-    sense=rhythm_sense.load_model()
-    notes=listen(song,load_model(a.model),game_sessions(),clock,sense)
-    a.out.write_text(json.dumps(dict(notes=notes,reference_used_at_inference=False,model=a.model.name,rhythm_model=rhythm_sense.MODEL.name if sense else None),ensure_ascii=False,allow_nan=False),encoding='utf-8');print(f'Saved {len(notes)} notes to {a.out}')
+    sense=rhythm_sense.load_model();sheets=sheet_sense.load_model()
+    notes=listen(song,load_model(a.model),game_sessions(),clock,sense,sheets)
+    a.out.write_text(json.dumps(dict(notes=notes,reference_used_at_inference=False,model=a.model.name,rhythm_model=rhythm_sense.MODEL.name if sense else None,sheet_model=sheet_sense.MODEL.name if sense and sheets else None),ensure_ascii=False,allow_nan=False),encoding='utf-8');print(f'Saved {len(notes)} notes to {a.out}')
 if __name__=='__main__':main()

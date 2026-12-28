@@ -196,16 +196,27 @@ def follow_singer(notes, bpm, origin, reach=4., coherence=.4, limit=.15):
 
 
 def violin_shift(pitches):
-    """Octaves up, in semitones: nothing below the open G string, and the middle of the tune at G4 or higher.
+    """Octaves up, in semitones: the tune above the open G string, and its middle at G4 or higher.
 
-    A low singer copied as sung would keep the violin on its lowest string.
+    A low singer copied as sung would keep the violin on its lowest string. A few stray low notes do not decide
+    for the whole song; in_reach moves those on their own.
     """
     if not len(pitches):
         return 0
-    shift = max(0, 12*math.ceil((55-min(pitches))/12))
+    low = sorted(pitches)[int(len(pitches)*.03)]
+    shift = max(0, 12*math.ceil((55-low)/12))
     if np.median(pitches)+shift < 67 and max(pitches)+shift+12 <= 93:
         shift += 12
     return shift
+
+
+def in_reach(pitch):
+    """The same note in the nearest octave a violin plays comfortably: open G string to E7."""
+    while pitch < 55:
+        pitch += 12
+    while pitch > 100:
+        pitch -= 12
+    return pitch
 
 
 def song_clock(raw, features):
@@ -218,6 +229,18 @@ def song_clock(raw, features):
         grid = estimate_grid(features, grid['bpm'])
     moved = [dict(n, start_s=float(to_steady(n['start_s'], beats)), end_s=float(to_steady(n['end_s'], beats))) for n in raw]
     return grid, beats, moved, score_origin(moved, features, grid) if raw else 0
+
+
+def as_written(notes, bpm, origin):
+    """Notes whose places musicsheet/sheet_sense.py already chose. None when that was on another clock."""
+    if not all('written' in n for n in notes):
+        return None
+    places = np.array([[n['written']['start_s'], n['written']['end_s']] for n in notes])
+    places = (places-origin)*bpm/15
+    ticks = np.round(places).astype(int)
+    if abs(places-ticks).max() > .1 or ticks.min() < 0:
+        return None
+    return [dict(n, tick_start=int(a)*12, tick_end=int(b)*12) for n, (a, b) in zip(notes, ticks)]
 
 
 def arrange(raw, features, duration):
@@ -243,14 +266,14 @@ def arrange(raw, features, duration):
     # A new key is written at the bar line nearest to where the singing changes.
     changes = [[max(1, round((float(to_steady(start, beats))-phase)*bpm/240)), signature[k]] for start, k in sections[1:]]
     shift = violin_shift([n['midi'] for n in raw])
-    voiced,_ = phrase_dynamics([dict(n,midi=n['midi']+shift) for n in raw],features,bpm)
+    voiced,_ = phrase_dynamics([dict(n,midi=in_reach(n['midi']+shift)) for n in raw],features,bpm)
     aligned = follow_singer([dict(n,start_s=m['start_s'],end_s=m['end_s']) for n,m in zip(voiced,moved)],bpm,phase)
     if sounds_ternary(aligned,bpm,phase):
         model_dir = ROOT/'checkpoints/rhythm_network_r01_20261031_run3'
         strength = json.loads((model_dir/'FROZEN_BEFORE_EVALUATION.json').read_text())['decoder_strength']
         quantized,_ = quantize_rhythm(aligned,bpm,phase,RhythmModel(model_dir),strength)
     else:
-        quantized = write_rhythm(aligned,bpm,phase)
+        quantized = as_written(voiced,bpm,phase) or write_rhythm(aligned,bpm,phase)
     notes = [dict(id=f'n{i}',start=n['tick_start'],end=n['tick_end'],pitch=n['midi'],
                   velocity=n.get('velocity',80)) for i,n in enumerate(quantized)]
     return dict(bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,beats=beats,key_changes=changes,

@@ -115,6 +115,8 @@ def test_violin_register():
     assert notation.violin_shift([50, 70, 72, 74]) == 12      # nothing below G3
     assert notation.violin_shift([55, 60, 63, 84]) == 0       # an octave up would be too high
     assert notation.violin_shift([]) == 0
+    assert notation.violin_shift([29]+[60, 65, 70]*20) == notation.violin_shift([60, 65, 70]*20)      # one stray note does not move the song
+    assert [notation.in_reach(p) for p in (41, 55, 90, 104)] == [65, 55, 90, 92]
 
 
 def test_key_change_is_written_at_its_bar():
