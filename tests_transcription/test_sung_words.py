@@ -87,3 +87,26 @@ def test_bad_syllables_are_refused():
     for bad in ('la', dict(text=''), dict(text='x'*41, syllabic='single'), dict(text='la', syllabic='loud'), dict(text='a\nb', syllabic='single')):
         with pytest.raises(ValueError):
             notation.validate(score([bad])['notes'])
+
+
+def test_the_reading_that_fits_the_sound_wins():
+    times = np.arange(0, 4, .02)
+    probs = np.full((len(times), len(VOCAB)), .001, 'f4')
+    for at, phone in ((1., 'a'), (1.5, 'i'), (2.5, 'o')):
+        probs[abs(times-at) < .06, VOCAB[phone]] = .9
+    first = alignment([('ma', .6, [(1., ['m', 'a'])]), ('mi', .6, [(1.5, ['m', 'i'])]), ('ma', .6, [(2.5, ['m', 'a'])])])
+    second = alignment([('so', .6, [(1., ['s', 'o'])]), ('so', .6, [(2.5, ['s', 'o'])])])
+    chosen = sung_words.choose([first, second], times, probs, VOCAB)
+    assert [w['text'] for w in chosen['words']] == ['ma', 'mi', 'so']
+    assert [chosen['syllables'][w['syllables'][0]]['word_index'] for w in chosen['words']] == [0, 1, 2]
+    assert sung_words.choose([], times, probs, VOCAB) == dict(words=[], syllables=[])
+
+
+def test_looping_phrases_lose():
+    times = np.arange(0, 3, .02)
+    probs = np.full((len(times), len(VOCAB)), .05, 'f4')
+    loop = alignment([('ma', .9, [(1., ['m', 'a'])])])
+    loop['words'][0].update(phrase_logprob=-.1, phrase_repetition=9.)
+    calm = alignment([('mi', .9, [(1., ['m', 'i'])])])
+    calm['words'][0].update(phrase_logprob=-.1, phrase_repetition=1.2)
+    assert [w['text'] for w in sung_words.choose([loop, calm], times, probs, VOCAB)['words']] == ['mi']

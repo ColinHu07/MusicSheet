@@ -275,6 +275,7 @@ def main():
     sense=rhythm_sense.load_model();sheets=sheet_sense.load_model()
     notes=listen(song,load_model(a.model),game_sessions(),clock,sense,sheets)
     vocab=Path(os.environ.get('MUSICSHEET_BACKEND_ROOT',ROOT))/'models/transcription/phonetic_xlsr_20261111/vocab.json'
-    notes=sung_words.attach(notes,read(work/'lyrics/track/syllable_alignment.json'),(pt,pp),read(vocab) if vocab.is_file() else None)
+    words=work/'lyrics/track/sung_words.json'
+    notes=sung_words.attach(notes,read(words if words.is_file() else work/'lyrics/track/syllable_alignment.json'),(pt,pp),read(vocab) if vocab.is_file() else None)
     a.out.write_text(json.dumps(dict(notes=notes,reference_used_at_inference=False,model=a.model.name,rhythm_model=rhythm_sense.MODEL.name if sense else None,sheet_model=sheet_sense.MODEL.name if sense and sheets else None),ensure_ascii=False,allow_nan=False),encoding='utf-8');print(f'Saved {len(notes)} notes to {a.out}')
 if __name__=='__main__':main()

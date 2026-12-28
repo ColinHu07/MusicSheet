@@ -14,6 +14,13 @@ HELD=4.                 # cost of a note that gets no syllable of its own
 MISSED=4.               # cost of a recognized syllable that gets no note
 UNKNOWN=1.5             # cost of a pair when the sounds cannot be compared
 FAR=1.5                 # seconds: never pair across more than this
+CHANCE=8.               # word choice: a syllable must fit better than this to be worth keeping
+SURE=2.                 # word choice: weight of the recognizer's own confidence
+PHRASE=3.               # word choice: weight of the recognizer's confidence in the whole phrase
+LOOPING=4.              # word choice: cost per syllable in a phrase that repeats itself suspiciously
+SQUEEZED=2.             # word choice: cost per syllable of a word given almost no time
+SWITCH=1.7              # word choice: cost of changing between readings
+APART=.06               # word choice: seconds that words from different readings may overlap
 HOLD_GAP=.12            # seconds of silence that end a held syllable
 VOWELS=set('aeiouyɑɒæɛɜɞəɚɐɪɨʉɯʊʌɔœøɵɶᵻ')
 
@@ -80,6 +87,57 @@ def sound_cost(starts,U,times,probs,vocab):
         vowel=heard(u['phones'][-1],inside,0);first=[p for p in u['phones'][:-1] if p!=u['phones'][-1]]
         C[:,j]=-(.65*vowel+.35*np.mean([heard(p,around,1) for p in first],0) if first else vowel)
     return C
+
+def word_scores(alignment,times,probs,vocab):
+    """How much better each word's sounds fit the recording than chance, summed over its syllables. None: not usable."""
+    names=['']*probs.shape[1];seen={};out=[]
+    for k,v in vocab.items():
+        if v<len(names):names[v]=k
+    def heard(phone,a,b):
+        if phone not in seen:seen[phone]=np.log((probs*_columns(phone,names,vocab)).max(1)+.01)
+        i,j=np.searchsorted(times,[a,b]);return float(seen[phone][i:max(j,i+1)].max()) if i<len(times) else np.log(.01)
+    S=alignment['syllables']
+    for w in alignment['words']:
+        own=[S[i] for i in w['syllables']];long=w['asr_end_s']-w['asr_start_s']
+        if not own:out.append(None);continue
+        total=0.
+        for u in own:
+            t=u['nucleus_s'];rest=[p for p in u['phones'][:-1] if p!=u['phones'][-1]]
+            fit=heard(u['phones'][-1],t-.06,t+.08)
+            if rest:fit=.65*fit+.35*np.mean([heard(p,t-.25,t+.04) for p in rest])
+            total+=fit
+        each=CHANCE+SURE*np.log(max(w['asr_confidence'],.01))+PHRASE*w.get('phrase_logprob',0.)
+        each-=LOOPING*(w.get('phrase_repetition',0.)>2.4)+SQUEEZED*(long<.05*len(own))
+        out.append(total+each*len(own))
+    return out
+
+def choose(runs,times,probs,vocab):
+    """One reading of the song from several: at every moment the words whose sounds are really there, in order and without overlap.
+
+    runs: what align_lyrics returned for each language and window layout. Changing runs costs a little, so phrases stay whole.
+    """
+    W=[]
+    for r,run in enumerate(runs):
+        for i,(w,score) in enumerate(zip(run['words'],word_scores(run,times,probs,vocab))):
+            if score is None:continue
+            W.append((w['asr_start_s'],w['asr_end_s'],score,r,i))
+    W.sort(key=lambda w:(w[0],w[3],w[4]));n=len(W)
+    if not n:return dict(words=[],syllables=[])
+    a,b,score,run=(np.array([w[k] for w in W],float) for k in range(4));best=np.zeros(n);back=np.full(n,-1)
+    for j in range(n):
+        value=score[j]-SWITCH
+        ok=np.flatnonzero((b[:j]<=a[j]+APART)|(run[:j]==run[j])) if j else []      # neighbours within one reading may touch
+        if len(ok):
+            v=best[ok]-SWITCH*(run[ok]!=run[j]);k=int(v.argmax())
+            if v[k]>-SWITCH:value=score[j]+v[k];back[j]=ok[k]
+        best[j]=value
+    j=int(best.argmax());path=[]
+    while j>=0:path.append(j);j=back[j]
+    words=[];syllables=[]
+    for j in reversed(path):
+        _,_,_,r,i=W[j];w=dict(runs[r]['words'][i]);own=[dict(runs[r]['syllables'][k],word_index=len(words)) for k in w['syllables']]
+        w['syllables']=list(range(len(syllables),len(syllables)+len(own)));syllables+=own;words.append(w)
+    return dict(words=words,syllables=syllables)
 
 def match(starts,U,sound=None):
     """Index of the syllable for every note, or -1. Order is kept. sound: what sound_cost returns."""

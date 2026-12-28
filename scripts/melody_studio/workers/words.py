@@ -38,6 +38,51 @@ def audio16(path):
     return np.frombuffer(decoded.stdout, dtype='<f4').copy()
 
 
+def more_readings(model, audio):
+    """The song read four more times: as Korean and as English, each with the windows cut in two places.
+
+    One language and one set of cuts lose whole lines, mostly in songs that mix languages. sung_words.choose
+    later keeps the words whose sounds are really in the recording.
+    """
+    import numpy as np
+    runs = []
+    for language in ('ko', 'en'):
+        for shift in (0, -12):
+            rows = []
+            for start in range(shift, int(np.ceil(len(audio)/16000)), 24):
+                left = max(start, 0)
+                clip = audio[left*16000:(start+24)*16000]
+                if len(clip) < 1600:
+                    continue
+                segments, _ = model.transcribe(clip, language=language, beam_size=5, word_timestamps=True,
+                    condition_on_previous_text=False, temperature=[0., .2, .4, .6], vad_filter=False)
+                for segment in segments:
+                    row = dataclasses.asdict(segment)
+                    for part in [row, *(row.get('words') or [])]:
+                        part['start'] += left
+                        part['end'] += left
+                    rows.append(row)
+            runs.append(dict(language=language, shift=shift, segments=rows))
+            print(json.dumps(dict(reading=language, shift=shift, segments=len(rows))), flush=True)
+    return runs
+
+
+def sung_words(folder, scores, ts, vocab, align_lyrics):
+    """One text from all readings, for printing under the notes. The note finder keeps using the first reading."""
+    source = folder/'more_readings.json'
+    if not source.exists():
+        return
+    from musicsheet.sung_words import choose
+    aligned = []
+    for run in json.loads(source.read_text(encoding='utf-8'))['runs']:
+        result = align_lyrics(run, scores, ts, vocab)
+        phrases = [s for s in run['segments'] for _ in s.get('words') or []]
+        for word, phrase in zip(result['words'], phrases, strict=True):
+            word.update(phrase_logprob=phrase['avg_logprob'], phrase_repetition=phrase['compression_ratio'])
+        aligned.append(result)
+    save(folder/'sung_words.json', dict(choose(aligned, ts, scores, vocab), status='machine reading, unverified'))
+
+
 def asr_stage(tracks):
     import numpy as np
     from whisper_runtime import WhisperModel
@@ -89,6 +134,7 @@ def asr_stage(tracks):
              limits=['Short-window edges can duplicate or truncate words',
                      'ASR confidence is not correctness', 'Absence of text is not absence of singing',
                      'Sung repetitions, humming, rap and code switching can be omitted or mistranscribed']))
+        save(folder/'more_readings.json', dict(runs=more_readings(model, audio)))
         save(folder/'asr_lineage.json', dict(new_inference=True, script_sha256=digest(Path(__file__)),
              source_sha256=digest(source), cached_models_only=True))
 
@@ -175,6 +221,7 @@ def phone_stage(tracks):
                       nucleus_rule=nucleus_rule,
                       nucleus_rule_reference='https://github.com/espeak-ng/espeak-ng/blob/master/docs/languages/gmw/en.md')
         save(final, result)
+        sung_words(folder, scores, ts, vocab, align_lyrics)
         save(folder/'phone_lineage.json', dict(new_acoustic_inference=not reused_ppg,
              new_ctc_alignment=True, source_sha256=digest(source), nucleus_rule=nucleus_rule,
              reused_ppg=str(CACHED/song/'phonetics.npz') if cached.exists() else (str(ppg_path) if reused_ppg else None),
