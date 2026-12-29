@@ -19,6 +19,7 @@ from uuid import uuid4
 import xml.etree.ElementTree as ET
 
 from pipeline import BACKEND, check_backend, ROOT, read, write, run_job
+from musicsheet.strings import RANGE, load_model, part_score
 from notation import engrave, import_example, midi, pdf, render_pages, validate, read_musicxml, with_tempo_header
 
 STATIC=Path(__file__).parent/'web'
@@ -138,6 +139,12 @@ def initialize(store):
 @lru_cache(maxsize=6)
 def score_xml(revision):
     return with_tempo_header((revision/'score.musicxml').read_text(encoding='utf8'))
+
+
+@lru_cache(maxsize=6)
+def part_xml(revision,title,part):
+    """The same revision written for viola or cello."""
+    return with_tempo_header(engrave(part_score(read(revision/'score.json'),part,load_model()),title))
 
 
 @lru_cache(maxsize=6)
@@ -289,6 +296,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.obj(rendered)
         if action in ('musicxml','mid','pdf'):
             suffix=action
+            part=parse_qs(u.query).get('part',['violin'])[0]
+            if part in RANGE:
+                with lock:
+                    if suffix=='mid':content=midi(part_score(read(folder/'score.json'),part,load_model()))
+                    else:
+                        content=part_xml(folder,info['title'],part)
+                        content=pdf(render_pages(content),f"{info['title']} ({part})") if suffix=='pdf' else content.encode('utf8')
+                return self.reply(content,{'pdf':'application/pdf','musicxml':'application/vnd.recordare.musicxml+xml','mid':'audio/midi'}[suffix],extra={'Content-Disposition':f'attachment; filename="{part}-r{rev}.{suffix}"'})
             with lock:
                 if suffix=='musicxml':
                     content=score_xml(folder).encode('utf8')

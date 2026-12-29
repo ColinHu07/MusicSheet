@@ -291,17 +291,21 @@ def _notation_triplet_contexts(notes):
     return sorted(contexts.values(),key=lambda c:c['start'])
 
 
-def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts=None,key_changes=(),chords=()):
+def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts=None,key_changes=(),chords=(),part='violin'):
     """Write one violin part; identical-pitch attacks are never tied together. key_changes: (bar index, fifths) pairs.
-    chords: (tick, root pitch class, 'major' or 'minor') where each chord starts."""
+    chords: (tick, root pitch class, 'major' or 'minor') where each chord starts.
+    part: violin, viola or cello, for the clef and the name."""
+    from .strings import CLEF,PROGRAM
+    instrument_name=part.capitalize()
     key_changes=dict(key_changes)
     root=ET.Element('score-partwise',version='4.0')
-    _add(_add(root,'work'),'work-title',title+' - violin melody')
+    _add(_add(root,'work'),'work-title',f'{title} - {part} melody')
     _add(_add(root,'identification'),'creator','Local audio-derived melody; rhythm interpretation v3',type='arranger')
     score_part=_add(_add(root,'part-list'),'score-part',id='P1')
-    _add(score_part,'part-name','Violin',**{'print-object':'no'})     # one instrument: no label in front of every line
-    _add(_add(score_part,'score-instrument',id='P1-I'),'instrument-name','Violin')
-    instrument=_add(score_part,'midi-instrument',id='P1-I');_add(instrument,'midi-channel',1);_add(instrument,'midi-program',41)
+    _add(score_part,'part-name',instrument_name,**{'print-object':'no'})     # one instrument: no label in front of every line
+    _add(_add(score_part,'score-instrument',id='P1-I'),'instrument-name',instrument_name)
+    instrument=_add(score_part,'midi-instrument',id='P1-I');_add(instrument,'midi-channel',1);_add(instrument,'midi-program',PROGRAM[part])
+    sign,clef_line=CLEF[part]
     part=_add(root,'part',id='P1')
     end_tick=max(BAR,math.ceil(max((n['tick_end'] for n in notes),default=BAR)/BAR)*BAR) if end_tick is None else end_tick
     velocity_state=mark_state=None
@@ -315,7 +319,7 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
             attributes=_add(measure,'attributes');_add(attributes,'divisions',DIV)
             _add(_add(attributes,'key'),'fifths',key_fifths)
             time=_add(attributes,'time');_add(time,'beats',4);_add(time,'beat-type',4)
-            clef=_add(attributes,'clef');_add(clef,'sign','G');_add(clef,'line',2)
+            clef=_add(attributes,'clef');_add(clef,'sign',sign);_add(clef,'line',clef_line)
             direction=_add(measure,'direction',placement='above')
             _add(_add(direction,'direction-type'),'words',f'Quarter note = {bpm:g}; provisional 4/4')
             _add(direction,'sound',tempo=f'{bpm:.9f}')

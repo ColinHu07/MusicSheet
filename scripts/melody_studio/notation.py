@@ -17,6 +17,7 @@ from musicsheet.simple_rhythm import sounds_ternary, write_rhythm
 from musicsheet.midi import midi_bytes
 from musicsheet.audio import sha256
 from musicsheet.chords import bass_notes, name_chords
+from musicsheet.strings import PROGRAM
 from musicsheet.key import key_sections, sung_scale
 from musicsheet.learned_rhythm import RhythmModel
 
@@ -358,13 +359,13 @@ def engrave(score, title):
     events = [dict(tick_start=n['start'],tick_end=n['end'],midi=n['pitch'],velocity=n['velocity'],
                    extra_review=n['id'] in flagged,lyric=n.get('lyric')) for n in notes]
     return musicxml(events,score['bpm'],score['phase'],title,key_fifths=score['fifths'],triplet_contexts=groups,
-                    key_changes=score.get('key_changes') or (),chords=score.get('chords') or ())
+                    key_changes=score.get('key_changes') or (),chords=score.get('chords') or (),part=score.get('part','violin'))
 
 
 def midi(score):
     unit=60/(score['bpm']*DIV)
     return midi_bytes([dict(start_s=n['start']*unit,end_s=n['end']*unit,midi=n['pitch'],
-                            velocity=n['velocity']) for n in score['notes']],score['bpm'])
+                            velocity=n['velocity']) for n in score['notes']],score['bpm'],PROGRAM[score.get('part','violin')]-1)
 
 
 def with_tempo_header(xml):
