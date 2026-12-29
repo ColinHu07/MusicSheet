@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Song to violin sheet</title>
+<link rel="stylesheet" href="/share.css">
+<main>
+  <h1>Song to violin sheet</h1>
+  <p class="lead">Add a song. Get its melody as violin sheet music, with the words under the notes.</p>
+
+  <form id="login" hidden>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button>Open</button>
+  </form>
+
+  <form id="upload" hidden>
+    <label class="drop" id="drop"><input id="file" type="file" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg">
+      <strong id="picked">Choose a song or drop it here</strong><span>MP3, WAV, M4A, FLAC or OGG, up to 8 minutes</span></label>
+    <fieldset><legend>Sung in</legend>
+      <label><input type="radio" name="language" value="en" checked> English</label>
+      <label><input type="radio" name="language" value="ko"> Korean, or Korean and English</label></fieldset>
+    <label for="lyrics">Lyrics (optional)</label>
+    <textarea id="lyrics" rows="5" maxlength="20000" placeholder="Paste them as they are sung, with repeats written out"></textarea>
+    <button id="go" disabled>Make the sheet</button>
+    <p class="small">Songs and sheets are deleted after a day.</p>
+  </form>
+
+  <section id="wait" hidden aria-live="polite">
+    <h2 id="song"></h2>
+    <p id="stage"></p>
+    <progress id="bar" max="100"></progress>
+    <p class="small">You can close this page and come back on this device.</p>
+  </section>
+
+  <section id="result" hidden>
+    <h2 id="title"></h2>
+    <p id="note" class="small"></p>
+    <nav><a id="pdf" class="button">PDF</a><a id="musicxml" class="button plain">MusicXML</a><a id="mid" class="button plain">MIDI</a><button id="again" class="plain" type="button">Another song</button></nav>
+    <p class="small">Written by a computer, so expect some wrong notes, words and chords.</p>
+    <div id="pages"></div>
+  </section>
+
+  <p id="error" role="alert" hidden></p>
+</main>
+<script src="/share.js"></script>
+</html>
