@@ -298,12 +298,12 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
     _add(_add(root,'work'),'work-title',title+' - violin melody')
     _add(_add(root,'identification'),'creator','Local audio-derived melody; rhythm interpretation v3',type='arranger')
     score_part=_add(_add(root,'part-list'),'score-part',id='P1')
-    _add(score_part,'part-name','Violin');_add(score_part,'part-abbreviation','Vln.')
+    _add(score_part,'part-name','Violin',**{'print-object':'no'})     # one instrument: no label in front of every line
     _add(_add(score_part,'score-instrument',id='P1-I'),'instrument-name','Violin')
     instrument=_add(score_part,'midi-instrument',id='P1-I');_add(instrument,'midi-channel',1);_add(instrument,'midi-program',41)
     part=_add(root,'part',id='P1')
     end_tick=max(BAR,math.ceil(max((n['tick_end'] for n in notes),default=BAR)/BAR)*BAR) if end_tick is None else end_tick
-    velocity_state=None
+    velocity_state=mark_state=None
     if triplet_contexts is None:
         triplet_contexts=_notation_triplet_contexts(notes)
     for bar in range(math.ceil(end_tick/BAR)):
@@ -345,11 +345,13 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
             if note and cursor==note['tick_start']:
                 velocity=int(note.get('velocity',82))
                 if velocity!=velocity_state:
-                    direction=_add(measure,'direction',placement='below')
-                    dynamics=_add(_add(direction,'direction-type'),'dynamics')
-                    _add(dynamics,'p' if velocity<61 else 'mp' if velocity<76 else 'mf' if velocity<91 else 'f')
-                    _add(direction,'sound',dynamics=f'{velocity/90*100:.6f}')
-                    velocity_state=velocity
+                    mark='p' if velocity<61 else 'mp' if velocity<76 else 'mf' if velocity<91 else 'f'
+                    parent=measure
+                    if mark!=mark_state:      # small changes are played, only a new mark is printed
+                        parent=_add(measure,'direction',placement='below')
+                        _add(_add(_add(parent,'direction-type'),'dynamics'),mark)
+                    _add(parent,'sound',dynamics=f'{velocity/90*100:.6f}')
+                    velocity_state=velocity;mark_state=mark
             attrs={'id':f'n{index}_{cursor}'} if note else {}
             if note:
                 attrs['dynamics']=f'{int(note.get("velocity",82))/90*100:.6f}'

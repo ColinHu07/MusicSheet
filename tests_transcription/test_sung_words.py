@@ -83,6 +83,15 @@ def test_korean_syllables_have_no_hyphens():
     assert [x.text for x in ET.fromstring(xml).findall('.//syllabic')] == ['single', 'single']
 
 
+def test_marks_and_labels_are_not_repeated():
+    notes = score([None]*4)['notes']
+    for note, velocity in zip(notes, (80, 82, 95, 96)):
+        note['velocity'] = velocity
+    root = ET.fromstring(notation.engrave(dict(score([]), notes=notes), 'x'))
+    assert [mark[0].tag for mark in root.findall('.//dynamics')] == ['mf', 'f']
+    assert root.find('.//part-abbreviation') is None and root.find('.//part-name').get('print-object') == 'no'
+
+
 def test_bad_syllables_are_refused():
     for bad in ('la', dict(text=''), dict(text='x'*41, syllabic='single'), dict(text='la', syllabic='loud'), dict(text='a\nb', syllabic='single')):
         with pytest.raises(ValueError):

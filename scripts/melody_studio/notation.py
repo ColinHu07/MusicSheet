@@ -397,7 +397,7 @@ def render_pages(xml):
     verovio.setDefaultResourcePath(str(Path(verovio.__file__).parent/'data'))
     toolkit=verovio.toolkit()
     toolkit.setOptions(dict(pageWidth=2000,pageHeight=2200,scale=45,header='encoded',footer='none',lyricWordSpace=2.,
-                            svgViewBox=True,adjustPageHeight=True,mnumInterval=1,spacingSystem=8))
+                            svgViewBox=True,adjustPageHeight=True,mnumInterval=0,spacingSystem=8))
     if not toolkit.loadData(xml):
         raise ValueError('Could not engrave the edited notation.')
     return [toolkit.renderToSVG(i) for i in range(1,toolkit.getPageCount()+1)]
@@ -420,6 +420,10 @@ def pdf_drawing(svg):
             i = list(parent).index(child)
             parent.remove(child)
             parent.insert(i, group)
+    for syllable in doc.iter(SVG_NS + 'g'):
+        if syllable.get('class') == 'syl':
+            for text in syllable.iter(SVG_NS + 'text'):
+                text.set('font-family', 'Helvetica')
     # svglib measures nested tspans wrongly, which puts centred and right-aligned text in the wrong place.
     for text in doc.iter(SVG_NS + 'text'):
         words = [t for t in text.iter(SVG_NS + 'tspan') if (t.text or '').strip()]
