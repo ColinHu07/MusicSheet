@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#fff9ee">
-  <title>Melody Studio</title><link rel="stylesheet" href="/studio.css?v=lyric2">
+  <title>Melody Studio</title><link rel="stylesheet" href="/studio.css?v=lyric3">
 </head>
 <body>
   <svg class="icon-bank" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -101,8 +101,9 @@
   </form></dialog>
   <dialog id="upload" aria-labelledby="uploadTitle"><form id="uploadForm"><span class="dialog-icon"><svg class="icon"><use href="#i-import"/></svg></span><h2 id="uploadTitle">Import a recording</h2><p>Your MP3 is transcribed on this computer.</p>
     <label>MP3 file<input id="file" type="file" accept=".mp3,audio/mpeg" required></label><label>Language for lyric alignment<select id="language"><option value="ko">Korean / mixed Korean</option><option value="en">English</option></select></label>
+    <label>Lyrics (optional)<textarea id="lyrics" rows="6" maxlength="20000" spellcheck="false" placeholder="Paste the words as they are sung, with repeated parts written out. They stay on this computer."></textarea></label>
     <div class="actions"><button id="cancel" type="button">Cancel</button><button class="primary" id="send">Transcribe</button></div><p id="uploadError" role="alert"></p></form></dialog>
   <footer id="credits" class="wrap" hidden>Salamander Grand Piano by Alexander Holm <span>·</span> <a href="/samples/manifest.json">CC BY 3.0 credits</a></footer>
-  <script type="module" src="/app.js?v=syllables"></script>
+  <script type="module" src="/app.js?v=lyrics"></script>
 </body>
 </html>

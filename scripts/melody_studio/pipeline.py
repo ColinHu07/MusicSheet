@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -61,6 +62,9 @@ def run_job(job, status):
     run('Finding note starts with ROSVOT', RESEARCH, SCRIPTS/'rosvot.py',
         '--root', work, '--variants', 'vocals')
     run('Measuring vocal notes with GAME', RESEARCH, __file__, 'game', work, lang)
+    if (job/'lyrics.txt').is_file():
+        (work/'lyrics/track').mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(job/'lyrics.txt', work/'lyrics/track/pasted.txt')
     run('Recognizing sung words', LYRICS, __file__, 'asr', work, lang)
     run('Aligning syllables to the recording', GPU, __file__, 'phones', work, lang)
     for kind in ['rosvot_vocals','game_medium_vocals']:
@@ -69,7 +73,11 @@ def run_job(job, status):
     run('Listening for syllables and their notes', RESEARCH, ROOT/'musicsheet/syllable_listener.py', '--work', work, '--out', raw)
     status('Engraving the editable score')
     from notation import arrange
-    return arrange(read(raw)['notes'], features, duration)
+    score = arrange(read(raw)['notes'], features, duration)
+    used = work/'lyrics/track/sung_words.json'
+    if (job/'lyrics.txt').is_file() and used.is_file() and 'did not fit' in read(used).get('status', ''):
+        score['lyrics_note'] = 'The pasted lyrics did not match this recording, so the syllables are what the app heard.'
+    return score
 
 
 def stage(kind, work, lang):

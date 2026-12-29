@@ -329,6 +329,7 @@ async function openProject(id) {
     clearTimeout(slowLoad); endLoading();
     busy=false; selected=score.notes[0]?.id; fields(); highlight(); paintClock();
     $('saved').textContent=version?'Saved · r'+version:'Model original';
+    if(!version && score.lyrics_note)showError(Error(score.lyrics_note));
   };
   await refresh().catch(failed);
 }
@@ -528,8 +529,9 @@ $('cancel').onclick=()=>$('upload').close();
 $('uploadForm').onsubmit=async e=>{
   e.preventDefault();const f=$('file').files[0];if(!f)return;
   $('send').disabled=true;$('uploadError').textContent='Uploading…';
-  try{const p=await api('/api/projects?'+new URLSearchParams({name:f.name,language:$('language').value}),{method:'POST',body:f});
-    $('upload').close();location.hash=p.id;
+  const text=new Blob([$('lyrics').value.trim()]);
+  try{const p=await api('/api/projects?'+new URLSearchParams({name:f.name,language:$('language').value,lyrics:text.size}),{method:'POST',body:new Blob([text,f])});
+    $('lyrics').value='';$('upload').close();location.hash=p.id;
   }catch(err){$('uploadError').textContent=err.message;}finally{$('send').disabled=false}
 };
 document.addEventListener('keydown',e=>{

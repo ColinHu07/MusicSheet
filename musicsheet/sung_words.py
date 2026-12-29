@@ -5,6 +5,7 @@ so the best pairing is one path through both. A note without a syllable of its o
 words that no note was found for are left out. Everything here is a reading of the recording, never a published lyric.
 """
 import re
+from difflib import SequenceMatcher
 import numpy as np
 
 EARLY=.05               # notes start this long before the vowel is loudest, on average
@@ -21,6 +22,10 @@ LOOPING=4.              # word choice: cost per syllable in a phrase that repeat
 SQUEEZED=2.             # word choice: cost per syllable of a word given almost no time
 SWITCH=1.7              # word choice: cost of changing between readings
 APART=.06               # word choice: seconds that words from different readings may overlap
+ANYTHING=-1.            # pasted lyrics: log score of a moment that belongs to no word
+LEFT_OUT=10.            # pasted lyrics: cost per phone of a word that is not sung
+FITS=.05                # pasted lyrics: at least this share of the words must have been heard too
+PULL=2.                 # pasted lyrics: how strongly a word is held near where the recognizer heard it
 HOLD_GAP=.12            # seconds of silence that end a held syllable
 VOWELS=set('aeiouyɑɒæɛɜɞəɚɐɪɨʉɯʊʌɔœøɵɶᵻ')
 
@@ -138,6 +143,89 @@ def choose(runs,times,probs,vocab):
         _,_,_,r,i=W[j];w=dict(runs[r]['words'][i]);own=[dict(runs[r]['syllables'][k],word_index=len(words)) for k in w['syllables']]
         w['syllables']=list(range(len(syllables),len(syllables)+len(own)));syllables+=own;words.append(w)
     return dict(words=words,syllables=syllables)
+
+def read_text(text,g2p):
+    """Words of pasted lyrics with their phones. Headings such as [Chorus] and bare marks are left out."""
+    text=re.sub(r'\[[^\]\n]*\]|\([x×]?\s*\d+\s*[x×]?\)',' ',text.replace('’',"'").replace('‘',"'"));out=[]
+    for word in re.split(r'[\s\-–—]+',text):
+        bare=word.strip('.,!?;:"“”()~*…\'')
+        phones=g2p(bare) if re.search(r'\w',bare) else []
+        if phones:out.append(dict(text=bare,phones=phones))
+    return out
+
+def _anchors(words,heard):
+    """Rough time of the pasted words that the recognizer also heard, from runs of equal syllables."""
+    norm=lambda x:re.sub(r"[^\w]",'',x.lower())
+    def parts(W,times=None):
+        return [(c,i) for i,w in enumerate(W) for c in (hangul(w['text']) or [norm(w['text'])]) if c]
+    A,B=parts(words),parts(heard['words']);at={}
+    for k in SequenceMatcher(None,[a for a,_ in A],[b for b,_ in B],autojunk=False).get_matching_blocks():
+        if k.size<3:continue
+        for q in range(k.size):
+            w=heard['words'][B[k.b+q][1]];at.setdefault(A[k.a+q][1],(w['asr_start_s']+w['asr_end_s'])/2)
+    return at
+
+def sing(words,times,probs,vocab,heard=None):
+    """When each pasted word is sung: one path through the whole song. Same shape as align_lyrics returns.
+
+    Between words anything may happen (instruments, ad-libs that are not in the text), and words that are not sung
+    can be left out at a cost. heard: the recognizer's own reading, which roughly places the words it got right.
+    """
+    names=['']*probs.shape[1];cols={};word_of=[];sound=[];kind=[]      # kind 0: between words, 1: phone, 2: gap inside a word
+    for k,v in vocab.items():
+        if v<len(names):names[v]=k
+    blank=np.log(probs[:,0]+1e-3);rest=np.maximum(blank,ANYTHING);gap=len(words)
+    for w,word in enumerate(words):
+        word_of.append(w);sound.append(None);kind.append(0)
+        for i,p in enumerate(word['phones']):
+            if i:word_of.append(w);sound.append(None);kind.append(2)
+            word_of.append(w);sound.append(p);kind.append(1)
+            if p not in cols:cols[p]=np.log((probs*_columns(p,names,vocab)).max(1)+3e-3)
+    word_of.append(gap);sound.append(None);kind.append(0)
+    kind=np.array(kind);word_of=np.array(word_of);n=len(kind);between=np.flatnonzero(kind==0);T=len(times)
+    order=list(cols);C=np.stack([rest,blank,*(cols[p] for p in order)],1).astype('f4')
+    column=np.array([0 if k==0 else 1 if k==2 else 2+order.index(p) for k,p in zip(kind,sound)])
+    pull=np.full(gap+1,np.nan)
+    for w,t in (_anchors(words,heard) if heard else {}).items():pull[w]=t
+    has=np.isfinite(pull)[word_of]&(kind==1);aim=np.nan_to_num(pull)[word_of]
+    phone=kind==1;hop=np.zeros(n,bool);hop[2:]=phone[2:]&phone[:-2]&(np.array([a!=b for a,b in zip(sound[2:],sound[:-2])]))
+    left_out=np.r_[0,np.cumsum([LEFT_OUT*len(w['phones']) for w in words])]
+    score=np.full(n,-np.inf);score[between]=-left_out*1.;back=np.zeros((T,n),np.int8);came=np.zeros((T,len(between)),np.int32)
+    came[0]=0;idx=np.arange(len(between))
+    for t in range(T):
+        if t:
+            one=np.r_[-np.inf,score[:-1]];two=np.where(hop,np.r_[-np.inf,-np.inf,score[:-2]],-np.inf)
+            best=np.maximum(np.maximum(score,one),two);back[t]=np.where(score>=best,0,np.where(one>=best,1,2))
+        else:best=score
+        e=C[t,column]
+        if has.any():e=e-np.where(has,PULL*np.minimum(np.maximum(abs(times[t]-aim)-.4,0),3),0)
+        score=best+e
+        # words may be passed over between two rests
+        r=score[between]+left_out;m=np.maximum.accumulate(r);first=np.maximum.accumulate(np.where(r>=m,idx,0));came[t]=first;score[between]=m-left_out
+    state=n-1 if score[n-1]>=score[n-2] else n-2;path=np.empty(T,int)
+    place=np.full(n,-1);place[between]=idx
+    for t in range(T-1,-1,-1):
+        if kind[state]==0:state=between[came[t,place[state]]]
+        path[t]=state;state-=back[t,state]
+    out=dict(words=[],syllables=[]);base=0;spans={}
+    for t,k in enumerate(path):spans.setdefault(int(k),[]).append(t)
+    for w,word in enumerate(words):
+        states=[base+1+2*i for i in range(len(word['phones']))];base+=2*len(word['phones'])
+        if any(k not in spans for k in states):continue
+        peak=[spans[k][int(np.argmax(C[spans[k],column[k]]))] for k in states]
+        nuclei=[i for i,p in enumerate(word['phones']) if any(c in VOWELS for c in p)]
+        row=dict(text=word['text'],asr_start_s=float(times[spans[states[0]][0]]),asr_end_s=float(times[spans[states[-1]][-1]]+.02),asr_confidence=1.,syllables=[])
+        for j,i in enumerate(nuclei):
+            row['syllables'].append(len(out['syllables']))
+            out['syllables'].append(dict(word_index=len(out['words']),nucleus_s=float(times[peak[i]]),phones=word['phones'][(nuclei[j-1]+1 if j else 0):i+1]))
+        out['words'].append(row)
+    return out
+
+def follow(text,g2p,times,probs,vocab,heard):
+    """The pasted lyrics lined up with the recording, or None when they clearly belong to something else."""
+    words=read_text(text,g2p)
+    if not words or len(_anchors(words,heard))<FITS*len(words):return None
+    return sing(words,times,probs,vocab,heard)
 
 def match(starts,U,sound=None):
     """Index of the syllable for every note, or -1. Order is kept. sound: what sound_cost returns."""

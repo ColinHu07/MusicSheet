@@ -119,3 +119,54 @@ def test_looping_phrases_lose():
     calm = alignment([('mi', .9, [(1., ['m', 'i'])])])
     calm['words'][0].update(phrase_logprob=-.1, phrase_repetition=1.2)
     assert [w['text'] for w in sung_words.choose([loop, calm], times, probs, VOCAB)['words']] == ['mi']
+
+
+def test_pasted_lyrics_follow_the_singing():
+    times = np.arange(0, 8, .02)
+    probs = np.full((len(times), len(VOCAB)), .002, 'f4')
+    probs[:, 0] = .9
+    for at, phone in ((1., 'm'), (1.1, 'a'), (1.5, 's'), (1.6, 'i'), (5., 'm'), (5.1, 'o')):
+        probs[abs(times-at) < .04] = .002
+        probs[abs(times-at) < .04, VOCAB[phone]] = .95
+    spell = dict(ma=['m', 'a'], si=['s', 'i'], mo=['m', 'o'])
+    words = sung_words.read_text('[Chorus]\nMa, si\n(x2) mo!', lambda w: spell.get(w.lower(), []))
+    assert [w['text'] for w in words] == ['Ma', 'si', 'mo']
+    sung = sung_words.sing(words, times, probs, VOCAB)
+    assert [w['text'] for w in sung['words']] == ['Ma', 'si', 'mo']
+    assert np.allclose([s['nucleus_s'] for s in sung['syllables']], [1.1, 1.6, 5.1], atol=.05)
+    assert [u['text'] for u in sung_words.units(sung)] == ['Ma', 'si', 'mo']
+
+
+def test_lyrics_of_another_song_are_refused():
+    times = np.arange(0, 4, .02)
+    probs = np.full((len(times), len(VOCAB)), .1, 'f4')
+    heard = alignment([('sun', .9, [(1., ['s', 'a'])]), ('moon', .9, [(2., ['m', 'o'])])])
+    assert sung_words.follow('river road stone', lambda w: ['m', 'a'], times, probs, VOCAB, heard) is None
+
+
+def test_upload_keeps_lyrics_apart_from_the_recording(tmp_path, monkeypatch):
+    import io
+    import json
+    import types
+    import server
+    seen = []
+    monkeypatch.setattr(server, 'check_backend', lambda: None)
+    monkeypatch.setattr(server, 'worker', types.SimpleNamespace(submit=lambda *a: seen.append(a)))
+    monkeypatch.setattr(server.subprocess, 'run', lambda *a, **k: types.SimpleNamespace(returncode=0,
+        stdout=json.dumps(dict(streams=[dict(codec_name='mp3')], format=dict(duration='3')))))
+    words = '나무\nwindow'.encode()
+    class Request(server.Handler):
+        def __init__(self, body, size):
+            self.headers, self.rfile = {'Content-Length': str(len(body))}, io.BytesIO(body)
+            self.server = types.SimpleNamespace(store=tmp_path)
+            self.upload(dict(name=['a.mp3'], language=['ko'], lyrics=[str(size)]))
+        def obj(self, value, code=200):
+            self.answer = value, code
+    info, code = Request(words+b'ID3sound', len(words)).answer
+    assert code == 202 and len(seen) == 1
+    assert (tmp_path/info['id']/'lyrics.txt').read_text(encoding='utf-8') == '나무\nwindow'
+    assert (tmp_path/info['id']/'original.mp3').read_bytes() == b'ID3sound'
+    info, _ = Request(b'ID3sound', 0).answer
+    assert not (tmp_path/info['id']/'lyrics.txt').exists()
+    with pytest.raises(ValueError):
+        Request(b'ID3', 90000)

@@ -72,7 +72,8 @@ def sung_words(folder, scores, ts, vocab, align_lyrics):
     source = folder/'more_readings.json'
     if not source.exists():
         return
-    from musicsheet.sung_words import choose
+    from musicsheet.sung_words import choose, follow
+    from phonetics import make_g2p
     aligned = []
     for run in json.loads(source.read_text(encoding='utf-8'))['runs']:
         result = align_lyrics(run, scores, ts, vocab)
@@ -81,7 +82,14 @@ def sung_words(folder, scores, ts, vocab, align_lyrics):
         for word, phrase in zip(result['words'], phrases):
             word.update(phrase_logprob=phrase['avg_logprob'], phrase_repetition=phrase['compression_ratio'])
         aligned.append(result)
-    save(folder/'sung_words.json', dict(choose(aligned, ts, scores, vocab), status='machine reading, unverified'))
+    result = choose(aligned, ts, scores, vocab)
+    status = 'machine reading, unverified'
+    pasted = folder/'pasted.txt'
+    if pasted.exists():
+        followed = follow(pasted.read_text(encoding='utf-8'), make_g2p(), ts, scores, vocab, result)
+        status = 'pasted lyrics lined up with the recording' if followed else 'machine reading; the pasted lyrics did not fit this recording'
+        result = followed or result
+    save(folder/'sung_words.json', dict(result, status=status))
 
 
 def asr_stage(tracks):

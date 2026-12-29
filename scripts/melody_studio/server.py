@@ -26,6 +26,7 @@ BANK=BACKEND/'data/instruments/salamander_subset'
 lock=threading.RLock()
 worker=ThreadPoolExecutor(max_workers=1)
 MAX_UPLOAD=160*1024*1024
+MAX_LYRICS=60000
 
 
 def latest(job):
@@ -311,11 +312,16 @@ class Handler(BaseHTTPRequestHandler):
         name=q.get('name',['Untitled'])[0]
         language=q.get('language',['ko'])[0]
         if language not in ('ko','en'):raise ValueError('Choose Korean or English.')
+        # Pasted lyrics travel in front of the recording, so they never appear in an address or a log.
+        words=int(q.get('lyrics',['0'])[0])
+        if not 0<=words<=min(MAX_LYRICS,length-1):raise ValueError('These lyrics are too long.')
         title=Path(name).stem.strip()[:120] or 'Untitled'
         job=self.server.store/uuid4().hex
         job.mkdir()
         try:
-            remaining=length
+            text=self.rfile.read(words).decode('utf-8').strip() if words else ''
+            if text:(job/'lyrics.txt').write_text(text,encoding='utf-8')
+            remaining=length-words
             with (job/'original.mp3').open('wb') as audio:
                 while remaining:
                     chunk=self.rfile.read(min(262144,remaining))
