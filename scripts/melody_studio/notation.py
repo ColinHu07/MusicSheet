@@ -16,6 +16,7 @@ from musicsheet.beat_map import beat_map, to_steady
 from musicsheet.simple_rhythm import sounds_ternary, write_rhythm
 from musicsheet.midi import midi_bytes
 from musicsheet.audio import sha256
+from musicsheet.chords import bass_notes, name_chords
 from musicsheet.key import key_sections, sung_scale
 from musicsheet.learned_rhythm import RhythmModel
 
@@ -247,6 +248,8 @@ def arrange(raw, features, duration):
     with np.load(features/'audio_features.npz') as z:
         grid, beats, moved, phase = song_clock(raw, z)
         chroma = z['chroma']
+        harmony = dict(times=to_steady(z['times_s'], beats), chroma=chroma,
+                       bass=bass_notes(z['midi'], z['cqt_magnitude']) if 'cqt_magnitude' in z else None)
         chroma = chroma.mean(axis=1 if chroma.shape[0] == 12 else 0)
     profiles = [[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],
                 [6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17]]
@@ -276,7 +279,8 @@ def arrange(raw, features, duration):
         quantized = as_written(voiced,bpm,phase) or write_rhythm(aligned,bpm,phase)
     notes = [dict(id=f'n{i}',start=n['tick_start'],end=n['tick_end'],pitch=n['midi'],
                   velocity=n.get('velocity',80),**({'lyric':n['lyric']} if n.get('lyric') else {})) for i,n in enumerate(quantized)]
-    return dict(bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,beats=beats,key_changes=changes,
+    chords = name_chords(bpm=bpm, phase=phase, duration=float(to_steady(duration, beats)), fifths=fifths, key_changes=changes, **harmony)
+    return dict(chords=chords,bpm=bpm,phase=phase,shift=shift,fifths=fifths,duration=duration,beats=beats,key_changes=changes,
                 contexts=_notation_triplet_contexts(quantized),notes=notes,
                 review_ids=[f'n{i}' for i,n in enumerate(quantized) if n.get('extra_review')])
 
@@ -354,7 +358,7 @@ def engrave(score, title):
     events = [dict(tick_start=n['start'],tick_end=n['end'],midi=n['pitch'],velocity=n['velocity'],
                    extra_review=n['id'] in flagged,lyric=n.get('lyric')) for n in notes]
     return musicxml(events,score['bpm'],score['phase'],title,key_fifths=score['fifths'],triplet_contexts=groups,
-                    key_changes=score.get('key_changes') or ())
+                    key_changes=score.get('key_changes') or (),chords=score.get('chords') or ())
 
 
 def midi(score):
@@ -403,6 +407,30 @@ def render_pages(xml):
     return [toolkit.renderToSVG(i) for i in range(1,toolkit.getPageCount()+1)]
 
 
+def chord_drawing(text, ns):
+    """A chord name for the PDF. Its fonts have no flat and sharp signs, so those are drawn."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    signs = {'\uea64': 'M0 -80 L0 0 M0 -34 C10 -46 29 -43 29 -29 C29 -16 12 -5 0 0',
+             '\uea66': 'M9 -80 L9 2 M24 -84 L24 -2 M0 -51 L33 -60 M0 -22 L33 -31'}
+    x, y, out = float(text.get('x')), text.get('y'), []
+    for part in text.iter(ns + 'tspan'):
+        name = (part.text or '').strip()
+        if name in signs:
+            sign = ET.Element(ns + 'path', d=signs[name], fill='none', stroke='#000000',
+                              transform=f'translate({x+20} {y}) scale(4)')
+            sign.set('stroke-width', '7')
+            out.append(sign)
+            x += 165
+        elif name:
+            word = ET.Element(ns + 'text', x=str(x), y=y)
+            word.set('font-size', '405px')
+            word.set('font-family', 'Helvetica')
+            word.text = name
+            out.append(word)
+            x += stringWidth(name, 'Helvetica', 405)
+    return out
+
+
 def pdf_drawing(svg):
     from copy import deepcopy
     from svglib.svglib import svg2rlg
@@ -424,6 +452,11 @@ def pdf_drawing(svg):
         if syllable.get('class') == 'syl':
             for text in syllable.iter(SVG_NS + 'text'):
                 text.set('font-family', 'Helvetica')
+    for chord in doc.iter(SVG_NS + 'g'):
+        if chord.get('class') == 'harm':
+            for text in chord.findall(SVG_NS + 'text'):
+                chord.remove(text)
+                chord.extend(chord_drawing(text, SVG_NS))
     # svglib measures nested tspans wrongly, which puts centred and right-aligned text in the wrong place.
     for text in doc.iter(SVG_NS + 'text'):
         words = [t for t in text.iter(SVG_NS + 'tspan') if (t.text or '').strip()]

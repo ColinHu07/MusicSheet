@@ -291,8 +291,9 @@ def _notation_triplet_contexts(notes):
     return sorted(contexts.values(),key=lambda c:c['start'])
 
 
-def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts=None,key_changes=()):
-    """Write one violin part; identical-pitch attacks are never tied together. key_changes: (bar index, fifths) pairs."""
+def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts=None,key_changes=(),chords=()):
+    """Write one violin part; identical-pitch attacks are never tied together. key_changes: (bar index, fifths) pairs.
+    chords: (tick, root pitch class, 'major' or 'minor') where each chord starts."""
     key_changes=dict(key_changes)
     root=ET.Element('score-partwise',version='4.0')
     _add(_add(root,'work'),'work-title',title+' - violin melody')
@@ -342,6 +343,13 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
                 cursor=stop
         beam_items=[]
         for cursor,(length,kind,dots),index,note,context in fragments:
+            for tick,root_class,quality in chords:
+                if not cursor<=tick<cursor+length:continue
+                step,alter,_=spell_pitch(60+root_class,key_fifths)
+                harmony=_add(measure,'harmony');chord_root=_add(harmony,'root');_add(chord_root,'root-step',step)
+                if alter:_add(chord_root,'root-alter',alter)
+                _add(harmony,'kind',quality).set('text','m' if quality=='minor' else '')
+                if tick>cursor:_add(harmony,'offset',tick-cursor)
             if note and cursor==note['tick_start']:
                 velocity=int(note.get('velocity',82))
                 if velocity!=velocity_state:
