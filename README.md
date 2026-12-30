@@ -19,7 +19,7 @@ python -m pip install -e ".[notation,fusion]"
 python scripts/melody_studio/server.py --open
 ```
 
-**MP3 transcription requires the local audio workers, GPU runtimes and third-party acoustic assets described in [Studio setup](docs/studio.md).** The trained MusicSheet checkpoints are included. The local server listens on loopback and keeps uploads and edits on disk.
+**MP3 transcription requires the local audio workers, GPU runtimes and third-party acoustic assets described in [Studio setup](docs/studio.md).** The current model is the syllable listener ([status and results](docs/model-status.md#current-model)). Its own checkpoint is included; the weights of its three optional steps are not, and each step is skipped when its file is missing. The local server listens on loopback and keeps uploads and edits on disk.
 
 ## Start here
 
@@ -58,8 +58,8 @@ python -m musicsheet score --predictions examples/synthetic_notes.json --bpm 120
 
 ## Current limits
 
-The earlier note-first CLI uses its own asset manifest. Studio uses the bundled fusion, acoustic, syllable, register and rhythm checkpoints. See [Studio setup](docs/studio.md).
+Studio finds notes with the syllable listener, the most up-to-date model here. The earlier note-first CLI uses its own asset manifest and older checkpoints. See [Studio setup](docs/studio.md).
 
-The latest note-event and lyric-conditioned models are experiments. The lyric pilot has **not demonstrated better note accuracy** than its matched acoustic control. Most historical labels are weakly aligned arrangements. Passing software tests or producing smoother playback does not establish musical accuracy.
+The earlier note-event and lyric-conditioned models are experiments that Studio does not use. That lyric pilot has **not demonstrated better note accuracy** than its matched acoustic control. Most historical labels are weakly aligned arrangements. Passing software tests or producing smoother playback does not establish musical accuracy.
 
 The new CLI does not call the legacy GUI pipeline. `python -m src.app` still runs the old desktop app, with its earlier limitations. No voice-conversion or live-microphone code is part of the new package.
