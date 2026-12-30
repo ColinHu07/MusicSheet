@@ -254,8 +254,22 @@ def load_model(path=MODEL):
 def game_sessions(path=GAME):
     import torch  # noqa: F401  loads the CUDA libraries that ONNX Runtime needs
     import onnxruntime as ort
-    so=ort.SessionOptions();so.intra_op_num_threads=2;so.log_severity_level=3
-    return {n:ort.InferenceSession(str(Path(path)/(n+'.onnx')),so,providers=['CPUExecutionProvider']) for n in('bd2dur','estimator')}
+    so=ort.SessionOptions();so.intra_op_num_threads=max(2,min(8,(os.cpu_count() or 4)//2));so.log_severity_level=3
+    # The estimator is nearly all of this step's time. bd2dur is tiny, and its CUDA version fails on a single region.
+    use=dict(bd2dur=['CPUExecutionProvider'],estimator=['CPUExecutionProvider'])
+    if 'CUDAExecutionProvider' in ort.get_available_providers():
+        try:
+            import torch                         # its CUDA libraries are the ones ONNX Runtime loads
+            if hasattr(ort,'preload_dlls'):ort.preload_dlls()
+            if torch.cuda.is_available():use['estimator'].insert(0,'CUDAExecutionProvider')
+        except (ImportError,OSError,RuntimeError):pass
+    out={}
+    for n,providers in use.items():
+        try:out[n]=ort.InferenceSession(str(Path(path)/(n+'.onnx')),so,providers=providers)
+        except Exception:                        # for example, a game has taken the graphics memory
+            if len(providers)<2:raise
+            out[n]=ort.InferenceSession(str(Path(path)/(n+'.onnx')),so,providers=['CPUExecutionProvider'])
+    return out
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--work',type=Path,required=True);ap.add_argument('--model',type=Path,default=MODEL);ap.add_argument('--out',type=Path,required=True);a=ap.parse_args()

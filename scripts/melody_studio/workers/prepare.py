@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -82,14 +83,14 @@ def main():
         "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(local)]))
     save_json(audio_dir / "probe.json", probe)
     fullmix = decode(local)
-    full_arrays = extract(fullmix)
+    # The processor measures the full mix while the graphics card separates the voice.
+    measuring = ThreadPoolExecutor(1).submit(extract, fullmix)
+    frames = int(np.ceil(len(fullmix)/HOP))
     common = dict(authorization, script_sha256=sha256(Path(__file__)), source_path=str(local),
                   feature_script_sha256=sha256(Path(__file__).with_name("audio_features.py")),
-                  frames=len(full_arrays["times_s"]), decoded_samples=len(fullmix), duration_s=len(fullmix)/SR,
+                  frames=frames, decoded_samples=len(fullmix), duration_s=len(fullmix)/SR,
                   sample_rate=SR, hop_samples=HOP, hop_s=HOP/SR, midi_min=int(MIDI[0]), midi_max=int(MIDI[-1]),
                   time_origin_s=0.0, time_semantics="Centered windows; no source trimming; exact 20ms timestamps")
-    save_features(feature_dir / "audio_features.npz", full_arrays, common, schema_version="fullmix_cpu_20ms_v1")
-    print(json.dumps(dict(id=args.id, stage="fullmix_complete", frames=common["frames"])), flush=True)
     assets = {relative:sha256(RVC / relative) for relative in ASSETS}
     if assets != ASSETS:
         raise ValueError("Frozen inference model hash mismatch")
@@ -131,7 +132,7 @@ def main():
         from tools.uvr5.bsroformer import Roformer_Loader
         asset = RVC / "assets/uvr5_weights/model_bs_roformer_ep_317_sdr_12.9755.ckpt"
         separator = Roformer_Loader(str(asset), str(asset.with_suffix(".yaml")), torch.device("cuda:0"), True)
-        separator.config["inference"]["batch_size"] = 1
+        separator.config["inference"]["batch_size"] = 4
         separator.config["audio"]["chunk_size"] = 88200
         separator.model.eval()
         mix = decode_stereo(local)
@@ -149,6 +150,9 @@ def main():
                          vocal_sha256=sha256(vocal_path), accompaniment_sha256=sha256(accompaniment_path),
                          sample_rate=SR, samples=len(vocal), ffmpeg_mono_gain_aligned=True)
     save_json(audio_dir / "stems.json",stem_metadata)
+    full_arrays = measuring.result()
+    save_features(feature_dir / "audio_features.npz", full_arrays, common, schema_version="fullmix_cpu_20ms_v1")
+    print(json.dumps(dict(id=args.id, stage="fullmix_complete", frames=common["frames"])), flush=True)
     vocal_arrays = extract(vocal)
     if not np.array_equal(vocal_arrays["times_s"],full_arrays["times_s"]):
         raise ValueError("Fullmix and vocal time grids differ")

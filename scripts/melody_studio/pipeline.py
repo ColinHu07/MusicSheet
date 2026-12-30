@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -29,6 +30,40 @@ def write(path, data):
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False), encoding='utf-8')
     tmp.replace(path)
+
+
+def room_for_two():
+    """Whether graphics and main memory are free enough to run two models side by side, which they are not during most games."""
+    try:
+        free = subprocess.run(['nvidia-smi', '--query-gpu=memory.free', '--format=csv,noheader,nounits'],
+                              capture_output=True, text=True, check=True, timeout=20).stdout.split()
+        if int(free[0]) < 6000:
+            return False
+        if os.name == 'nt':
+            import ctypes
+            class Memory(ctypes.Structure):
+                _fields_ = [('size', ctypes.c_ulong), ('load', ctypes.c_ulong)]+[(n, ctypes.c_ulonglong) for n in
+                    ('total', 'free', 'page_total', 'page_free', 'virtual_total', 'virtual_free', 'extended')]
+            memory = Memory(size=ctypes.sizeof(Memory))
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory))
+            return memory.free > 4.5*2**30
+        return True
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return False
+
+
+def side_by_side(first, second):
+    """Run two lists of steps at once. A step that fails, for example for lack of memory, is left for the caller to repeat."""
+    def quietly(steps):
+        for step in steps:
+            try:
+                step()
+            except subprocess.CalledProcessError:
+                return
+    other = Thread(target=quietly, args=(second,))
+    other.start()
+    quietly(first)
+    other.join()
 
 
 def run_job(job, status):
@@ -59,13 +94,25 @@ def run_job(job, status):
                   mix=str(track/'audio/source.mp3'), vocals=str(track/'audio/vocals.wav'))
              for i,(a,b) in enumerate(zip(cuts,cuts[1:]))]
     write(work/'audio_manifest.json', clips)
-    run('Finding note starts with ROSVOT', RESEARCH, SCRIPTS/'rosvot.py',
-        '--root', work, '--variants', 'vocals')
-    run('Measuring vocal notes with GAME', RESEARCH, __file__, 'game', work, lang)
     if (job/'lyrics.txt').is_file():
         (work/'lyrics/track').mkdir(parents=True, exist_ok=True)
         shutil.copyfile(job/'lyrics.txt', work/'lyrics/track/pasted.txt')
-    run('Recognizing sung words', LYRICS, __file__, 'asr', work, lang)
+    starts = lambda: run('Finding note starts with ROSVOT', RESEARCH, SCRIPTS/'rosvot.py', '--root', work, '--variants', 'vocals')
+    heights = lambda: run('Measuring vocal notes with GAME', RESEARCH, __file__, 'game', work, lang)
+    sounds = lambda: run('Listening for speech sounds', GPU, __file__, 'sounds', work, lang)
+    words = lambda: run('Recognizing sung words', LYRICS, __file__, 'asr', work, lang)
+    if room_for_two():
+        side_by_side([words], [starts, heights, sounds])
+    # Every step leaves finished work alone, so this repeats only what is missing. A step that was cut short may have
+    # left the first of its two files, which would make it look finished.
+    for step, pairs in ((starts, [(work/'rosvot_vocals'/c['id'], 'predictions.json', 'features.npz') for c in clips]),
+                        (heights, [(work/'game_medium_vocals'/c['id'], 'predictions.json', 'features.npz') for c in clips]),
+                        (words, [(work/'lyrics/track', 'lyrics_asr.json', 'more_readings.json')])):
+        missing = [(folder, a) for folder, a, b in pairs if not (folder/b).is_file()]
+        for folder, a in missing:
+            (folder/a).unlink(missing_ok=True)
+        if missing:
+            step()
     run('Aligning syllables to the recording', GPU, __file__, 'phones', work, lang)
     for kind in ['rosvot_vocals','game_medium_vocals']:
         events = [n for clip in clips for n in read(work/kind/clip['id']/'predictions.json')['notes']]
@@ -94,7 +141,7 @@ def stage(kind, work, lang):
         words.song_source = lambda _: work/'track/audio/vocals.wav'
         if lang == 'en':
             words.ENGLISH.add('track')
-        (words.asr_stage if kind == 'asr' else words.phone_stage)(['track'])
+        dict(asr=words.asr_stage, sounds=words.sound_stage, phones=words.phone_stage)[kind](['track'])
 
 
 if __name__ == '__main__':

@@ -38,32 +38,58 @@ def audio16(path):
     return np.frombuffer(decoded.stdout, dtype='<f4').copy()
 
 
-def more_readings(model, audio, languages=('ko', 'en')):
-    """The song read again in each language it may be sung in, with the windows cut in two places.
+def readings(language, pasted=False):
+    """Which readings to make besides the first, as (language, window shift).
+
+    On 17 annotated songs a reading in the other language with the first reading's windows added nothing, and with
+    pasted lyrics the first reading alone finds enough of the words to line them up.
+    """
+    if pasted:
+        return []
+    return [(language, -12)] if language == 'en' else [(language, -12), ('en', -12)]
+
+
+def poor_windows(first, seconds):
+    """Windows of the first reading to read once more: empty ones, and those Whisper itself would try again."""
+    windows = {start: [] for start in range(0, seconds, 24)}
+    for row in first:
+        windows[row['window_start_s']].append(row)
+    return [start for start, rows in windows.items()
+            if not rows or any(r['compression_ratio'] > 2.4 or r['avg_logprob'] < -1 for r in rows)]
+
+
+def more_readings(model, audio, wanted, first=None, language='ko'):
+    """The song read again in the languages it may be sung in, with the windows cut in another place.
 
     One language and one set of cuts lose whole lines, mostly in songs that mix languages. sung_words.choose
     later keeps the words whose sounds are really in the recording.
     """
     import numpy as np
+    def read(language, shift, start):
+        left = max(start, 0)
+        clip = audio[left*16000:(start+24)*16000]
+        if len(clip) < 1600:
+            return []
+        segments, _ = model.transcribe(clip, language=language, beam_size=5, word_timestamps=True,
+            condition_on_previous_text=False, temperature=[0., .2, .4, .6], vad_filter=False)
+        rows = []
+        for segment in segments:
+            row = dataclasses.asdict(segment)
+            for part in [row, *(row.get('words') or [])]:
+                part['start'] += left
+                part['end'] += left
+            rows.append(row)
+        return rows
     runs = []
-    for language in languages:
-        for shift in (0, -12):
-            rows = []
-            for start in range(shift, int(np.ceil(len(audio)/16000)), 24):
-                left = max(start, 0)
-                clip = audio[left*16000:(start+24)*16000]
-                if len(clip) < 1600:
-                    continue
-                segments, _ = model.transcribe(clip, language=language, beam_size=5, word_timestamps=True,
-                    condition_on_previous_text=False, temperature=[0., .2, .4, .6], vad_filter=False)
-                for segment in segments:
-                    row = dataclasses.asdict(segment)
-                    for part in [row, *(row.get('words') or [])]:
-                        part['start'] += left
-                        part['end'] += left
-                    rows.append(row)
-            runs.append(dict(language=language, shift=shift, segments=rows))
-            print(json.dumps(dict(reading=language, shift=shift, segments=len(rows))), flush=True)
+    if first is not None:
+        # The first reading is one of the runs, so only its poor windows are read again.
+        poor = poor_windows(first, int(np.ceil(len(audio)/16000)))
+        rows = [r for r in first if r['window_start_s'] not in poor]+[r for start in poor for r in read(language, 0, start)]
+        runs.append(dict(language=language, shift=0, segments=sorted(rows, key=lambda r: r['start'])))
+    for tongue, shift in wanted:
+        rows = [r for start in range(shift, int(np.ceil(len(audio)/16000)), 24) for r in read(tongue, shift, start)]
+        runs.append(dict(language=tongue, shift=shift, segments=rows))
+        print(json.dumps(dict(reading=tongue, shift=shift, segments=len(rows))), flush=True)
     return runs
 
 
@@ -143,9 +169,53 @@ def asr_stage(tracks):
              limits=['Short-window edges can duplicate or truncate words',
                      'ASR confidence is not correctness', 'Absence of text is not absence of singing',
                      'Sung repetitions, humming, rap and code switching can be omitted or mistranscribed']))
-        save(folder/'more_readings.json', dict(runs=more_readings(model, audio, ('en',) if language == 'en' else ('ko', 'en'))))
+        save(folder/'more_readings.json', dict(runs=more_readings(model, audio, readings(language, (folder/'pasted.txt').is_file()), rows, language)))
         save(folder/'asr_lineage.json', dict(new_inference=True, script_sha256=digest(Path(__file__)),
              source_sha256=digest(source), cached_models_only=True))
+
+
+def speech_sounds(audio, torch, model, normalize):
+    """How likely each speech sound is, 50 times a second."""
+    import numpy as np
+    points, probabilities = [], []
+    for start in range(0, int(np.ceil(len(audio)/16000)), 12):
+        left = max(0, start-1)
+        right = min(len(audio)/16000, start+13)
+        x = audio[int(left*16000):int(right*16000)]
+        if len(x) < 400:
+            continue
+        if normalize:
+            x = (x-x.mean()) / np.sqrt(x.var()+1e-7)
+        with torch.no_grad():
+            logits = model(torch.from_numpy(x[None]).cuda()).logits[0]
+        scores = torch.softmax(logits, dim=-1).cpu().numpy()
+        ts = left+(np.arange(len(scores))*320+200)/16000
+        keep = (ts >= start) & (ts < start+12)
+        points.append(ts[keep])
+        probabilities.append(scores[keep])
+    return np.concatenate(points), np.concatenate(probabilities)
+
+
+def sound_stage(tracks):
+    """The part of phone_stage that needs no words, so it can run while the words are being recognized."""
+    import numpy as np
+    import torch
+    from transformers import Wav2Vec2ForCTC
+    torch.set_num_threads(2)
+    modeldir = ROOT/'models/transcription/phonetic_xlsr_20261111'
+    config = json.loads((modeldir/'preprocessor_config.json').read_text())
+    model = None
+    for song in tracks:
+        path = OUT/song/'phonetics.npz'
+        if path.exists():
+            continue
+        if model is None:
+            model = Wav2Vec2ForCTC.from_pretrained(modeldir, local_files_only=True).eval().to('cuda')
+        ts, scores = speech_sounds(audio16(song_source(song)), torch, model, config.get('do_normalize', True))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name('phonetics.part.npz')
+        np.savez_compressed(temp, times_s=ts, probabilities=scores.astype(np.float16))
+        temp.replace(path)
 
 
 def phone_stage(tracks):
@@ -158,8 +228,6 @@ def phone_stage(tracks):
     os.environ['TMP'] = str(local_temp)
     tempfile.tempdir = str(local_temp)
     import numpy as np
-    import torch
-    from transformers import Wav2Vec2ForCTC
     import phonetics as phonetic_alignment
     # eSpeak's unstressed ROSES/I# vowel is ᵻ. The older vowel whitelist
     # omitted it, losing the second nucleus of e.g. "fallin'". This local
@@ -167,11 +235,8 @@ def phone_stage(tracks):
     phonetic_alignment.VOWELS.add('\u1d7b')
     align_lyrics = phonetic_alignment.align_lyrics
     nucleus_rule = 'espeak_reduced_vowel_1d7b_v1'
-    torch.set_num_threads(2)
     modeldir = ROOT/'models/transcription/phonetic_xlsr_20261111'
     vocab = json.loads((modeldir/'vocab.json').read_text(encoding='utf-8'))
-    config = json.loads((modeldir/'preprocessor_config.json').read_text())
-    model = None
     for song in tracks:
         folder = OUT/song
         final = folder/'syllable_alignment.json'
@@ -199,31 +264,10 @@ def phone_stage(tracks):
         assert digest(source) == asr['source_sha256']
         ppg_path = folder/'phonetics.npz'
         reused_ppg = ppg_path.exists()
-        if ppg_path.exists():
-            cached_ppg = np.load(ppg_path)
+        if not reused_ppg:
+            sound_stage([song])
+        with np.load(ppg_path) as cached_ppg:
             ts, scores = cached_ppg['times_s'], cached_ppg['probabilities'].astype(np.float32)
-        else:
-            if model is None:
-                model = Wav2Vec2ForCTC.from_pretrained(modeldir, local_files_only=True).eval().to('cuda')
-            audio = audio16(source)
-            points, probabilities = [], []
-            for start in range(0, int(np.ceil(len(audio)/16000)), 12):
-                left = max(0, start-1)
-                right = min(len(audio)/16000, start+13)
-                x = audio[int(left*16000):int(right*16000)]
-                if len(x) < 400:
-                    continue
-                if config.get('do_normalize', True):
-                    x = (x-x.mean()) / np.sqrt(x.var()+1e-7)
-                with torch.no_grad():
-                    logits = model(torch.from_numpy(x[None]).cuda()).logits[0]
-                scores = torch.softmax(logits, dim=-1).cpu().numpy()
-                ts = left+(np.arange(len(scores))*320+200)/16000
-                keep = (ts >= start) & (ts < start+12)
-                points.append(ts[keep])
-                probabilities.append(scores[keep])
-            ts, scores = np.concatenate(points), np.concatenate(probabilities)
-            np.savez_compressed(ppg_path, times_s=ts, probabilities=scores.astype(np.float16))
         result = align_lyrics(asr, scores, ts, vocab)
         result.update(track=song, phonetic_model='facebook/wav2vec2-xlsr-53-espeak-cv-ft',
                       asr_sha256=digest(asr_path), audio_uploaded=False, human_verified=False,
