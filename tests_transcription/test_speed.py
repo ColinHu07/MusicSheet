@@ -160,7 +160,7 @@ def test_windows_share_requests_and_get_their_own_answers():
 
 def test_too_large_a_request_is_split():
     speech = Speech(room=2)
-    model = Together(speech, pack=lambda x: x)
+    model = Together(speech, most=8, pack=lambda x: x)
     assert model.run([lambda i=i: model.generate(np.array([[i]]), [[1]], beam_size=5)[0] for i in range(6)]) == [0, 1, 2, 3, 4, 5]
     assert speech.sizes == [6, 3, 1, 1, 1, 1, 1, 1]
 

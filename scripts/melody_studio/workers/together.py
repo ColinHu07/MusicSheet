@@ -7,7 +7,7 @@ from threading import Condition, Thread
 
 import numpy as np
 
-MOST = 8            # windows per request; eight of them fit beside large-v3 on a card with 8 GB
+MOST = 4            # windows per request. Eight fill a card with 8 GB, and are not needed for most of the gain.
 
 
 def key_of(kind, options):
