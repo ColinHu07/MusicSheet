@@ -19,6 +19,7 @@ from uuid import uuid4
 import xml.etree.ElementTree as ET
 
 from pipeline import BACKEND, check_backend, ROOT, read, write, run_job
+from musicsheet import piano
 from musicsheet.strings import RANGE, load_model, part_score
 from notation import engrave, import_example, midi, pdf, render_pages, validate, read_musicxml, with_tempo_header
 
@@ -142,8 +143,16 @@ def score_xml(revision):
 
 
 @lru_cache(maxsize=6)
+def left_hand(revision):
+    return piano.left_hand(read(revision/'score.json'),piano.load_model())
+
+
+@lru_cache(maxsize=6)
 def part_xml(revision,title,part):
-    """The same revision written for viola or cello."""
+    """The same revision written for viola, cello or piano."""
+    if part=='piano':
+        score=read(revision/'score.json')
+        return with_tempo_header(piano.two_staves(engrave(score,title),left_hand(revision),score['fifths'],score.get('key_changes') or ()))
     return with_tempo_header(engrave(part_score(read(revision/'score.json'),part,load_model()),title))
 
 
@@ -297,12 +306,14 @@ class Handler(BaseHTTPRequestHandler):
         if action in ('musicxml','mid','pdf'):
             suffix=action
             part=parse_qs(u.query).get('part',['violin'])[0]
-            if part in RANGE:
+            if part in RANGE or part=='piano':
                 with lock:
-                    if suffix=='mid':content=midi(part_score(read(folder/'score.json'),part,load_model()))
+                    if suffix=='mid' and part=='piano':
+                        score=read(folder/'score.json');content=midi(dict(score,part=part,notes=piano.played(score,left_hand(folder))))
+                    elif suffix=='mid':content=midi(part_score(read(folder/'score.json'),part,load_model()))
                     else:
                         content=part_xml(folder,info['title'],part)
-                        content=pdf(render_pages(content),f"{info['title']} ({part})") if suffix=='pdf' else content.encode('utf8')
+                        content=pdf(render_pages(content,*([2750] if part=='piano' else [])),f"{info['title']} ({part})") if suffix=='pdf' else content.encode('utf8')
                 return self.reply(content,{'pdf':'application/pdf','musicxml':'application/vnd.recordare.musicxml+xml','mid':'audio/midi'}[suffix],extra={'Content-Disposition':f'attachment; filename="{part}-r{rev}.{suffix}"'})
             with lock:
                 if suffix=='musicxml':

@@ -365,7 +365,8 @@ def engrave(score, title):
 def midi(score):
     unit=60/(score['bpm']*DIV)
     return midi_bytes([dict(start_s=n['start']*unit,end_s=n['end']*unit,midi=n['pitch'],
-                            velocity=n['velocity']) for n in score['notes']],score['bpm'],PROGRAM[score.get('part','violin')]-1)
+                            velocity=n['velocity']) for n in score['notes']],score['bpm'],
+                      0 if score.get('part')=='piano' else PROGRAM[score.get('part','violin')]-1)
 
 
 def with_tempo_header(xml):
@@ -396,12 +397,12 @@ def with_tempo_header(xml):
     return xml
 
 
-def render_pages(xml):
+def render_pages(xml, height=2200):
     import verovio
     # Verovio stores its default resource directory per thread on Windows.
     verovio.setDefaultResourcePath(str(Path(verovio.__file__).parent/'data'))
     toolkit=verovio.toolkit()
-    toolkit.setOptions(dict(pageWidth=2000,pageHeight=2200,scale=45,header='encoded',footer='none',lyricWordSpace=2.,
+    toolkit.setOptions(dict(pageWidth=2000,pageHeight=height,scale=45,header='encoded',footer='none',lyricWordSpace=2.,
                             svgViewBox=True,adjustPageHeight=True,mnumInterval=0,spacingSystem=8))
     if not toolkit.loadData(xml):
         raise ValueError('Could not engrave the edited notation.')

@@ -12,6 +12,7 @@ in violin range.
 | What fits the song | `musicsheet/rhythm_sense.py` | not included, `checkpoints/rhythm_sense_20261227_v1` |
 | How sheets write it | `musicsheet/sheet_sense.py` | not included, `checkpoints/sheet_sense_20261227_v1` |
 | Viola and cello octaves | `musicsheet/strings.py` | not included, `checkpoints/string_parts_20261229_v1` |
+| Piano left hand | `musicsheet/piano.py` | included, `checkpoints/piano_left_hand_20261230_v1` |
 
 The three files that are not included were learned from published sheet music.
 Each step is skipped when its file is missing (viola and cello then use a simple
@@ -23,6 +24,22 @@ On 179 full recordings, each scored by a version that had not trained on it, the
 full model writes 85.6% of the printed notes at the right place, 73.6% also at
 the right pitch (octave aside), and 57.8% also with the right length. Without
 the last step those are 82.1%, 68.0% and 51.1%.
+
+The piano left hand is a first version. It learned from the piano arrangements
+of [POP909](https://github.com/music-x-lab/POP909-Dataset) (MIT license, copy
+next to the weights): 677 songs to learn from, 53 to choose settings, 91 by
+other artists to test once. Compared with what the arranger wrote for those 91:
+
+| Left hand | Same note, same time | Same note name, same time | Same starts | Bars that repeat the rhythm before |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed pattern (root, fifth, octave) | 0.296 | 0.409 | 0.672 | 98% |
+| Learned | 0.290 | 0.380 | 0.625 | 14% |
+| The arranger | 1 | 1 | 1 | 14% |
+
+So it varies about as much as a real arrangement, but does not agree with the
+arranger more often than the fixed pattern does, and a simple classifier still
+tells it from the real thing (AUC 0.95, against 1.0 for the pattern). Whether it
+sounds better has not been tested with listeners.
 
 Everything below describes earlier models, kept for reference.
 
