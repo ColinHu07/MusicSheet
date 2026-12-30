@@ -1,6 +1,7 @@
 """A small upload page for other people: one song in, one sheet out.
 
-python scripts/melody_studio/share.py --password-file password.txt
+python scripts/melody_studio/share.py --only-here                    no password, for this computer alone
+python scripts/melody_studio/share.py --password-file password.txt   for other people
 
 It listens on this computer only. Reaching it from outside needs a tunnel, which is never started here.
 Visitors see only the songs they uploaded, and songs are deleted after a day.
@@ -16,6 +17,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 from time import sleep, time
 from urllib.parse import parse_qs, urlsplit
@@ -138,6 +140,7 @@ class Handler(BaseHTTPRequestHandler):
         return hmac.new(self.server.key,self.server.password.encode(),hashlib.sha256).hexdigest()
 
     def inside(self):
+        if self.server.password is None:return True
         cookie=re.search(r'(?:^|;\s*)sheet=([0-9a-f]{64})(?:;|$)',self.headers.get('Cookie',''))
         return bool(cookie) and hmac.compare_digest(cookie[1],self.token())
 
@@ -161,12 +164,15 @@ class Handler(BaseHTTPRequestHandler):
     def route(self):
         url=urlsplit(self.path)
         path=url.path
+        here=(f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}')
+        if self.server.password is None and self.headers.get('Host') not in here:
+            raise Refused('This page only works on the computer it runs on.',403)
         if self.command=='POST' and urlsplit(self.headers.get('Origin') or '').netloc!=self.headers.get('Host'):
             raise Refused('Open the page itself to do this.',403)
         if self.command=='GET' and path in FILES:
             name,mime=FILES[path]
             return self.reply((PAGE/name).read_bytes(),mime)
-        if self.command=='POST' and path=='/login':return self.login()
+        if self.command=='POST' and path=='/login' and self.server.password is not None:return self.login()
         if not self.inside():raise Refused('Enter the password first.',401)
         if self.command=='GET' and path=='/songs':return self.obj({})
         if self.command=='POST' and path=='/songs':return self.upload(parse_qs(url.query))
@@ -247,10 +253,14 @@ class Handler(BaseHTTPRequestHandler):
     do_GET=do_POST=handle_request
 
 
+class Server(ThreadingHTTPServer):
+    allow_reuse_address=sys.platform!='win32'      # on Windows this would let two servers share one port
+
+
 def make_server(store,password,port=8790,pause_for=(),process=None):
-    if len(password)<8:raise SystemExit('Use a password of at least 8 characters.')
+    if password is not None and len(password)<8:raise SystemExit('Use a password of at least 8 characters.')
+    server=Server(('127.0.0.1',port),Handler)
     studio.initialize(store)
-    server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
     server.daemon_threads=True
     server.password,server.key=password,secrets.token_bytes(32)
     server.guard,server.tries=threading.Lock(),deque()
@@ -262,17 +272,31 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=8790)
     parser.add_argument('--store',type=Path,default=studio.ROOT/'outputs/melody_share')
-    parser.add_argument('--password-file',type=Path,required=True)
+    access=parser.add_mutually_exclusive_group(required=True)
+    access.add_argument('--password-file',type=Path)
+    access.add_argument('--only-here',action='store_true',help='No password; refuses every address but this computer')
+    parser.add_argument('--open',action='store_true',help='Open the page in the default browser')
     parser.add_argument('--pause-for',nargs='*',default=[],help='Program names, such as game.exe: no song starts while one is open')
     args=parser.parse_args()
     studio.check_backend()
-    server=make_server(args.store.resolve(),args.password_file.read_text(encoding='utf-8-sig').strip(),args.port,args.pause_for)
+    password=None if args.only_here else args.password_file.read_text(encoding='utf-8-sig').strip()
+    url=f'http://127.0.0.1:{args.port}/'
+    try:server=make_server(args.store.resolve(),password,args.port,args.pause_for)
+    except OSError:
+        if args.open:
+            import webbrowser
+            print(f'Port {args.port} is in use, so the page is probably running already.',flush=True)
+            return webbrowser.open(url)
+        raise
     def tidy():
         while True:
             forget(server.queue.store,studio.ROOT/'data/melody_studio')
             sleep(600)
     for job in (tidy,server.queue.run):threading.Thread(target=job,daemon=True).start()
-    print(f'The upload page is ready at http://127.0.0.1:{args.port}/',flush=True)
+    print(f'The upload page is ready at {url}',flush=True)
+    if args.open:
+        import webbrowser
+        webbrowser.open(url)
     server.serve_forever()
 
 

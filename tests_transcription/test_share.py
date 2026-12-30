@@ -98,3 +98,16 @@ def test_the_line_has_an_end_and_old_songs_go(site, tmp_path, monkeypatch):
     queue.add(jobs[0])
     with pytest.raises(share.Refused):
         queue.reserve()
+
+
+def test_without_a_password_only_this_computer_gets_in(tmp_path):
+    server = share.make_server(tmp_path/'store', None, 0, process=fake)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for host, code in ((f'127.0.0.1:{server.server_port}', 200), (f'localhost:{server.server_port}', 200), ('songs.example', 403)):
+            c = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=20)
+            c.request('GET', '/songs', headers={'Host': host})
+            assert c.getresponse().status == code
+    finally:
+        server.shutdown()
+        server.server_close()
