@@ -101,19 +101,26 @@ def run_job(job, status):
     heights = lambda: run('Measuring vocal notes with GAME', RESEARCH, __file__, 'game', work, lang)
     sounds = lambda: run('Listening for speech sounds', GPU, __file__, 'sounds', work, lang)
     words = lambda: run('Recognizing sung words', LYRICS, __file__, 'asr', work, lang)
+    # The words need most of the graphics memory for themselves, because several parts of the song are read at once.
+    words()
     if room_for_two():
-        side_by_side([words], [starts, heights, sounds])
+        side_by_side([starts, heights], [sounds])
     # Every step leaves finished work alone, so this repeats only what is missing. A step that was cut short may have
     # left the first of its two files, which would make it look finished.
     for step, pairs in ((starts, [(work/'rosvot_vocals'/c['id'], 'predictions.json', 'features.npz') for c in clips]),
-                        (heights, [(work/'game_medium_vocals'/c['id'], 'predictions.json', 'features.npz') for c in clips]),
-                        (words, [(work/'lyrics/track', 'lyrics_asr.json', 'more_readings.json')])):
+                        (heights, [(work/'game_medium_vocals'/c['id'], 'predictions.json', 'features.npz') for c in clips])):
         missing = [(folder, a) for folder, a, b in pairs if not (folder/b).is_file()]
         for folder, a in missing:
             (folder/a).unlink(missing_ok=True)
         if missing:
             step()
     run('Aligning syllables to the recording', GPU, __file__, 'phones', work, lang)
+    used = work/'lyrics/track/sung_words.json'
+    unfit = lambda: (job/'lyrics.txt').is_file() and used.is_file() and 'did not fit' in read(used).get('status', '')
+    if unfit():
+        # The song was read only once because of the pasted lyrics. They were no use, so make the usual readings now.
+        run('Recognizing sung words again', LYRICS, __file__, 'more', work, lang)
+        run('Aligning syllables to the recording', GPU, __file__, 'text', work, lang)
     for kind in ['rosvot_vocals','game_medium_vocals']:
         events = [n for clip in clips for n in read(work/kind/clip['id']/'predictions.json')['notes']]
         write(work/(kind+'.json'), dict(notes=events))
@@ -121,8 +128,7 @@ def run_job(job, status):
     status('Engraving the editable score')
     from notation import arrange
     score = arrange(read(raw)['notes'], features, duration)
-    used = work/'lyrics/track/sung_words.json'
-    if (job/'lyrics.txt').is_file() and used.is_file() and 'did not fit' in read(used).get('status', ''):
+    if unfit():
         score['lyrics_note'] = 'The pasted lyrics did not match this recording, so the syllables are what the app heard.'
     return score
 
@@ -141,7 +147,7 @@ def stage(kind, work, lang):
         words.song_source = lambda _: work/'track/audio/vocals.wav'
         if lang == 'en':
             words.ENGLISH.add('track')
-        dict(asr=words.asr_stage, sounds=words.sound_stage, phones=words.phone_stage)[kind](['track'])
+        dict(asr=words.asr_stage, sounds=words.sound_stage, phones=words.phone_stage, more=words.more_stage, text=words.text_stage)[kind](['track'])
 
 
 if __name__ == '__main__':

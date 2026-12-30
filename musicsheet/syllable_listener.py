@@ -261,7 +261,8 @@ def game_sessions(path=GAME):
         try:
             import torch                         # its CUDA libraries are the ones ONNX Runtime loads
             if hasattr(ort,'preload_dlls'):ort.preload_dlls()
-            if torch.cuda.is_available():use['estimator'].insert(0,'CUDAExecutionProvider')
+            if torch.cuda.is_available():use['estimator'].insert(0,('CUDAExecutionProvider',
+                {'arena_extend_strategy':'kSameAsRequested','cudnn_conv_algo_search':'HEURISTIC','cudnn_conv_use_max_workspace':'0'}))
         except (ImportError,OSError,RuntimeError):pass
     out={}
     for n,providers in use.items():

@@ -20,7 +20,10 @@ def main():
     ap.add_argument('--language-id',type=int,choices=[0,1],default=None)
     ap.add_argument('--boundaries',choices=['none','asr','rwbd'],default='none');args=ap.parse_args()
     ort.preload_dlls();so=ort.SessionOptions();so.intra_op_num_threads=2;so.log_severity_level=3
-    sessions={n:ort.InferenceSession(str(args.model/(n+'.onnx')),so,providers=['CUDAExecutionProvider','CPUExecutionProvider']) for n in ['encoder','segmenter','estimator','bd2dur','dur2bd']}
+    # Without these, CUDA times many convolution methods for every new clip length, and keeps memory it no longer needs.
+    providers=[('CUDAExecutionProvider',{'arena_extend_strategy':'kSameAsRequested','cudnn_conv_algo_search':'HEURISTIC',
+        'cudnn_conv_use_max_workspace':'0'}),'CPUExecutionProvider']
+    sessions={n:ort.InferenceSession(str(args.model/(n+'.onnx')),so,providers=providers) for n in ['encoder','segmenter','estimator','bd2dur','dur2bd']}
     cfg=read(args.model/'config.json');sr=cfg['samplerate'];dt=cfg['timestep']
     items=read(RUN/'audio_manifest.json')
     if args.songs:items=[i for i in items if i['id'] in args.songs]

@@ -6,6 +6,7 @@ All ASR and phone times remain unverified; failures and gaps are retained.
 from pathlib import Path
 import argparse
 import dataclasses
+from functools import partial
 import hashlib
 import json
 import os
@@ -15,6 +16,8 @@ import sys
 
 ROOT = Path(os.environ.get("MUSICSHEET_BACKEND_ROOT", Path(__file__).resolve().parents[3])).resolve()
 ENGLISH = set()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from together import windows_together
 
 def save(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,14 +83,17 @@ def more_readings(model, audio, wanted, first=None, language='ko'):
                 part['end'] += left
             rows.append(row)
         return rows
+    seconds = int(np.ceil(len(audio)/16000))
+    poor = [] if first is None else poor_windows(first, seconds)
+    places = [(tongue, shift, start) for tongue, shift in wanted for start in range(shift, seconds, 24)]
+    found = windows_together(model, [partial(read, *place) for place in [(language, 0, start) for start in poor]+places])
     runs = []
     if first is not None:
         # The first reading is one of the runs, so only its poor windows are read again.
-        poor = poor_windows(first, int(np.ceil(len(audio)/16000)))
-        rows = [r for r in first if r['window_start_s'] not in poor]+[r for start in poor for r in read(language, 0, start)]
+        rows = [r for r in first if r['window_start_s'] not in poor]+[r for again in found[:len(poor)] for r in again]
         runs.append(dict(language=language, shift=0, segments=sorted(rows, key=lambda r: r['start'])))
     for tongue, shift in wanted:
-        rows = [r for start in range(shift, int(np.ceil(len(audio)/16000)), 24) for r in read(tongue, shift, start)]
+        rows = [r for place, new in zip(places, found[len(poor):]) if place[:2] == (tongue, shift) for r in new]
         runs.append(dict(language=tongue, shift=shift, segments=rows))
         print(json.dumps(dict(reading=tongue, shift=shift, segments=len(rows))), flush=True)
     return runs
@@ -118,9 +124,57 @@ def sung_words(folder, scores, ts, vocab, align_lyrics):
     save(folder/'sung_words.json', dict(result, status=status))
 
 
+def load_whisper():
+    from whisper_runtime import WhisperModel
+    return WhisperModel('large-v3', device='cuda', compute_type='int8_float16',
+        download_root=str(ROOT/'models/transcription/lyrics_asr_cache'), local_files_only=True, cpu_threads=2)
+
+
+def first_reading(model, audio, language):
+    import numpy as np
+    def read(start):
+        clip = audio[start*16000:(start+24)*16000]
+        if len(clip) < 1600:
+            return []
+        segments, _ = model.transcribe(clip, language=language, beam_size=5,
+            word_timestamps=True, condition_on_previous_text=False, temperature=0., vad_filter=False)
+        rows = []
+        for seg in segments:
+            row = dataclasses.asdict(seg)
+            row['start'] += start
+            row['end'] += start
+            row['window_start_s'] = start
+            for word in row.get('words') or []:
+                word['start'] += start
+                word['end'] += start
+            rows.append(row)
+        return rows
+    windows = windows_together(model, [partial(read, start) for start in range(0, int(np.ceil(len(audio)/16000)), 24)])
+    return [row for rows in windows for row in rows]
+
+
+def more_stage(tracks):
+    """The readings that were skipped because of pasted lyrics, for when those did not fit the recording."""
+    model = load_whisper()
+    for song in tracks:
+        folder = OUT/song
+        asr = json.loads((folder/'lyrics_asr.json').read_text(encoding='utf-8'))
+        language = asr['language']
+        save(folder/'more_readings.json', dict(runs=more_readings(model, audio16(song_source(song)), readings(language),
+                                                                  asr['segments'], language)))
+
+
+def text_stage(tracks):
+    """Choose the words once more from the readings that exist now."""
+    import numpy as np
+    align_lyrics, vocab, _ = phone_tools()
+    for song in tracks:
+        with np.load(OUT/song/'phonetics.npz') as sounds:
+            sung_words(OUT/song, sounds['probabilities'].astype(np.float32), sounds['times_s'], vocab, align_lyrics)
+
+
 def asr_stage(tracks):
     import numpy as np
-    from whisper_runtime import WhisperModel
     model = None
     for song in tracks:
         folder = OUT / song
@@ -137,31 +191,12 @@ def asr_stage(tracks):
             print(song, 'reused frozen ASR', flush=True)
             continue
         if model is None:
-            model = WhisperModel('large-v3', device='cuda', compute_type='int8_float16',
-                download_root=str(ROOT/'models/transcription/lyrics_asr_cache'),
-                local_files_only=True, cpu_threads=2)
+            model = load_whisper()
         source = song_source(song)
         audio = audio16(source)
         language = 'en' if song in ENGLISH else 'ko'
-        rows = []
-        for start in range(0, int(np.ceil(len(audio) / 16000)), 24):
-            clip = audio[start*16000:(start+24)*16000]
-            if len(clip) < 1600:
-                continue
-            segments, _ = model.transcribe(clip, language=language, beam_size=5,
-                word_timestamps=True, condition_on_previous_text=False, temperature=0., vad_filter=False)
-            for seg in segments:
-                row = dataclasses.asdict(seg)
-                row['start'] += start
-                row['end'] += start
-                row['window_start_s'] = start
-                for word in row.get('words', []):
-                    word['start'] += start
-                    word['end'] += start
-                rows.append(row)
-            save(folder/'asr_progress.json', dict(segments=rows, status='in_progress_unverified'))
-            print(json.dumps(dict(track=song, processed_s=min(start+24, len(audio)/16000),
-                                  segments=len(rows))), flush=True)
+        rows = first_reading(model, audio, language)
+        print(json.dumps(dict(track=song, segments=len(rows))), flush=True)
         save(final, dict(segments=rows, status='unverified_audio_derived_lyrics', language=language,
              duration_s=len(audio)/16000, source=str(source), source_sha256=digest(source),
              score_read=False, notes_read=False, audio_uploaded=False,
@@ -218,7 +253,7 @@ def sound_stage(tracks):
         temp.replace(path)
 
 
-def phone_stage(tracks):
+def phone_tools():
     # Keep phonemizer's temporary DLL copies in this writable experiment
     # directory instead of the app's restricted per-process temp directory.
     import tempfile
@@ -227,7 +262,6 @@ def phone_stage(tracks):
     os.environ['TEMP'] = str(local_temp)
     os.environ['TMP'] = str(local_temp)
     tempfile.tempdir = str(local_temp)
-    import numpy as np
     import phonetics as phonetic_alignment
     # eSpeak's unstressed ROSES/I# vowel is ᵻ. The older vowel whitelist
     # omitted it, losing the second nucleus of e.g. "fallin'". This local
@@ -237,6 +271,12 @@ def phone_stage(tracks):
     nucleus_rule = 'espeak_reduced_vowel_1d7b_v1'
     modeldir = ROOT/'models/transcription/phonetic_xlsr_20261111'
     vocab = json.loads((modeldir/'vocab.json').read_text(encoding='utf-8'))
+    return align_lyrics, vocab, nucleus_rule
+
+
+def phone_stage(tracks):
+    import numpy as np
+    align_lyrics, vocab, nucleus_rule = phone_tools()
     for song in tracks:
         folder = OUT/song
         final = folder/'syllable_alignment.json'

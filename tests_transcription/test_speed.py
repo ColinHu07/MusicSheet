@@ -4,11 +4,13 @@ import threading
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'scripts/melody_studio'), str(ROOT/'scripts/melody_studio/workers')]
 import pipeline
 import words
+from together import Together
 
 
 def row(window, ratio=1.5, logprob=-.3):
@@ -21,6 +23,8 @@ def test_only_poor_windows_are_read_again():
     asked = []
 
     class Model:
+        model = None
+
         def transcribe(self, clip, language, **options):
             asked.append((language, len(clip)//16000))
             return [], None
@@ -49,3 +53,40 @@ def test_no_graphics_card_means_one_at_a_time(monkeypatch):
         raise FileNotFoundError
     monkeypatch.setattr(pipeline.subprocess, 'run', missing)
     assert pipeline.room_for_two() is False
+
+
+class Speech:
+    """Answers with the first number of each window, and refuses requests that are too large."""
+    def __init__(self, room=99):
+        self.room, self.sizes = room, []
+
+    def generate(self, features, prompts, beam_size):
+        assert len(features) == len(prompts)
+        self.sizes.append(len(features))
+        if len(features) > self.room:
+            raise RuntimeError('out of memory')
+        return [float(f[0]) for f in features]
+
+
+def test_windows_share_requests_and_get_their_own_answers():
+    speech = Speech()
+    model = Together(speech, most=4, pack=lambda x: x)
+
+    def job(i):
+        # Window i needs i+1 requests, so windows drop out one after another.
+        return [model.generate(np.array([[i+k/10]]), [[1, 2]], beam_size=5)[0] for k in range(i+1)]
+    assert model.run([lambda i=i: job(i) for i in range(5)]) == [[i+k/10 for k in range(i+1)] for i in range(5)]
+    assert speech.sizes == [4, 1, 4, 3, 2, 1]
+
+
+def test_too_large_a_request_is_split():
+    speech = Speech(room=2)
+    model = Together(speech, pack=lambda x: x)
+    assert model.run([lambda i=i: model.generate(np.array([[i]]), [[1]], beam_size=5)[0] for i in range(6)]) == [0, 1, 2, 3, 4, 5]
+    assert speech.sizes == [6, 3, 1, 1, 1, 1, 1, 1]
+
+
+def test_a_failing_window_does_not_hang_the_others():
+    model = Together(Speech(room=0), pack=lambda x: x)
+    with pytest.raises(RuntimeError):
+        model.run([lambda: model.generate(np.array([[1]]), [[1]], beam_size=5), lambda: 7])
