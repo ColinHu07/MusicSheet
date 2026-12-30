@@ -127,7 +127,7 @@ async function render() {
   highlight();
   for (const [id,format] of [['xml','musicxml'],['mid','mid'],['pdf','pdf']]) $(id).href=(format==='mid'?'':engravingOrigin)+base()+format+'?v='+version;
   $('baseline').href=engravingOrigin+base()+'musicxml?v=0';
-  for (const part of ['viola','cello']) $(part).href=engravingOrigin+base()+'pdf?v='+version+'&part='+part;
+  for (const part of ['viola','cello','piano']) $(part).href=engravingOrigin+base()+'pdf?v='+version+'&part='+part;
 }
 function jobTiming(p) {
   if(p.status==='failed')return 'Transcription stopped';
