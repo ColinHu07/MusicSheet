@@ -291,18 +291,24 @@ def _notation_triplet_contexts(notes):
     return sorted(contexts.values(),key=lambda c:c['start'])
 
 
-def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts=None):
-    """Write one violin part; identical-pitch attacks are never tied together."""
+def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts=None,key_changes=(),chords=(),part='violin'):
+    """Write one violin part; identical-pitch attacks are never tied together. key_changes: (bar index, fifths) pairs.
+    chords: (tick, root pitch class, 'major' or 'minor') where each chord starts.
+    part: violin, viola or cello, for the clef and the name."""
+    from .strings import CLEF,PROGRAM
+    instrument_name=part.capitalize()
+    key_changes=dict(key_changes)
     root=ET.Element('score-partwise',version='4.0')
-    _add(_add(root,'work'),'work-title',title+' - violin melody')
+    _add(_add(root,'work'),'work-title',f'{title} - {part} melody')
     _add(_add(root,'identification'),'creator','Local audio-derived melody; rhythm interpretation v3',type='arranger')
     score_part=_add(_add(root,'part-list'),'score-part',id='P1')
-    _add(score_part,'part-name','Violin');_add(score_part,'part-abbreviation','Vln.')
-    _add(_add(score_part,'score-instrument',id='P1-I'),'instrument-name','Violin')
-    instrument=_add(score_part,'midi-instrument',id='P1-I');_add(instrument,'midi-channel',1);_add(instrument,'midi-program',41)
+    _add(score_part,'part-name',instrument_name,**{'print-object':'no'})     # one instrument: no label in front of every line
+    _add(_add(score_part,'score-instrument',id='P1-I'),'instrument-name',instrument_name)
+    instrument=_add(score_part,'midi-instrument',id='P1-I');_add(instrument,'midi-channel',1);_add(instrument,'midi-program',PROGRAM[part])
+    sign,clef_line=CLEF[part]
     part=_add(root,'part',id='P1')
     end_tick=max(BAR,math.ceil(max((n['tick_end'] for n in notes),default=BAR)/BAR)*BAR) if end_tick is None else end_tick
-    velocity_state=None
+    velocity_state=mark_state=None
     if triplet_contexts is None:
         triplet_contexts=_notation_triplet_contexts(notes)
     for bar in range(math.ceil(end_tick/BAR)):
@@ -313,10 +319,13 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
             attributes=_add(measure,'attributes');_add(attributes,'divisions',DIV)
             _add(_add(attributes,'key'),'fifths',key_fifths)
             time=_add(attributes,'time');_add(time,'beats',4);_add(time,'beat-type',4)
-            clef=_add(attributes,'clef');_add(clef,'sign','G');_add(clef,'line',2)
+            clef=_add(attributes,'clef');_add(clef,'sign',sign);_add(clef,'line',clef_line)
             direction=_add(measure,'direction',placement='above')
             _add(_add(direction,'direction-type'),'words',f'Quarter note = {bpm:g}; provisional 4/4')
             _add(direction,'sound',tempo=f'{bpm:.9f}')
+        elif key_changes.get(bar,key_fifths)!=key_fifths:
+            key_fifths=key_changes[bar]
+            _add(_add(_add(measure,'attributes'),'key'),'fifths',key_fifths)
         active=[(i,n) for i,n in enumerate(notes) if n['tick_end']>left and n['tick_start']<right]
         cursor=left
         fragments=[]
@@ -338,14 +347,23 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
                 cursor=stop
         beam_items=[]
         for cursor,(length,kind,dots),index,note,context in fragments:
+            for tick,root_class,quality in chords:
+                if not cursor<=tick<cursor+length:continue
+                step,alter,_=spell_pitch(60+root_class,key_fifths)
+                harmony=_add(measure,'harmony');chord_root=_add(harmony,'root');_add(chord_root,'root-step',step)
+                if alter:_add(chord_root,'root-alter',alter)
+                _add(harmony,'kind',quality).set('text','m' if quality=='minor' else '')
+                if tick>cursor:_add(harmony,'offset',tick-cursor)
             if note and cursor==note['tick_start']:
                 velocity=int(note.get('velocity',82))
                 if velocity!=velocity_state:
-                    direction=_add(measure,'direction',placement='below')
-                    dynamics=_add(_add(direction,'direction-type'),'dynamics')
-                    _add(dynamics,'p' if velocity<61 else 'mp' if velocity<76 else 'mf' if velocity<91 else 'f')
-                    _add(direction,'sound',dynamics=f'{velocity/90*100:.6f}')
-                    velocity_state=velocity
+                    mark='p' if velocity<61 else 'mp' if velocity<76 else 'mf' if velocity<91 else 'f'
+                    parent=measure
+                    if mark!=mark_state:      # small changes are played, only a new mark is printed
+                        parent=_add(measure,'direction',placement='below')
+                        _add(_add(_add(parent,'direction-type'),'dynamics'),mark)
+                    _add(parent,'sound',dynamics=f'{velocity/90*100:.6f}')
+                    velocity_state=velocity;mark_state=mark
             attrs={'id':f'n{index}_{cursor}'} if note else {}
             if note:
                 attrs['dynamics']=f'{int(note.get("velocity",82))/90*100:.6f}'
@@ -384,6 +402,14 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
                         _add(notation,'tuplet',type='start',number='1',bracket='yes')
                     if cursor+length==context['end']:
                         _add(notation,'tuplet',type='stop',number='1')
+            lyric=note.get('lyric') if note and cursor==note['tick_start'] else None
+            if lyric and lyric.get('text'):
+                sung=_add(element,'lyric',number='1')
+                # Korean sheets print every syllable on its own, without hyphens.
+                _add(sung,'syllabic','single' if '가'<=lyric['text'][0]<='힣' else lyric.get('syllabic','single'))
+                _add(sung,'text',lyric['text'])
+                following=notes[index+1].get('lyric') if index+1<len(notes) else None
+                if following and following.get('held') and lyric.get('syllabic') in ('single','end'):_add(sung,'extend')
         beam_groups=[];group=[];group_key=None
         levels={'eighth':1,'16th':2,'32nd':3,'64th':4}
         for item in beam_items:
@@ -405,6 +431,7 @@ def musicxml(notes,bpm,phase,title,end_tick=None,key_fifths=0,*,triplet_contexts
                     value='continue' if before and after else 'end' if before else 'begin' if after else 'forward hook' if i<len(group)-1 else 'backward hook'
                     beam=ET.Element('beam',number=str(level));beam.text=value
                     notation=element.find('notations')
+                    if notation is None:notation=element.find('lyric')
                     element.insert(list(element).index(notation) if notation is not None else len(element),beam)
     ET.indent(root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n'+ET.tostring(root,encoding='unicode')

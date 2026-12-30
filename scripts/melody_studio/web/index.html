@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#fff9ee">
-  <title>Melody Studio</title><link rel="stylesheet" href="/studio.css?v=lyric1">
+  <title>Melody Studio</title><link rel="stylesheet" href="/studio.css?v=lyric3">
 </head>
 <body>
   <svg class="icon-bank" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -61,7 +61,7 @@
             <button id="undo" class="icon-button" title="Undo last saved change" aria-label="Undo" disabled><svg class="icon"><use href="#i-undo"/></svg></button>
             <button id="redo" class="icon-button" title="Redo change" aria-label="Redo" disabled><svg class="icon"><use href="#i-redo"/></svg></button>
             <button id="exports" aria-expanded="false" aria-controls="exportMenu">Export<svg class="icon tiny"><use href="#i-down"/></svg></button>
-            <div id="exportMenu" hidden><a id="xml">MusicXML</a><a id="mid">MIDI</a><a id="pdf">PDF sheet music</a><a id="baseline">Model original (MusicXML)</a></div>
+            <div id="exportMenu" hidden><a id="xml">MusicXML</a><a id="mid">MIDI</a><a id="pdf">PDF sheet music</a><a id="viola">Viola (PDF)</a><a id="cello">Cello (PDF)</a><a id="baseline">Model original (MusicXML)</a></div>
           </div>
         </header>
         <div id="paperArea" tabindex="0" aria-label="Scrollable score"><div id="paper" aria-label="Editable sheet music"></div></div>
@@ -81,7 +81,8 @@
           </div>
           <div class="field-grid"><label>Bar<input id="bar" type="number" min="1" step="1" required></label><label>Beat<input id="beat" type="number" min="1" max="4.99999" step="any" required></label>
             <label>Length <span>(beats)</span><input id="length" type="number" min=".01" step="any" required></label>
-            <label>Move by<select id="step"><option value="24">⅛ note</option><option value="12" selected>1/16 note</option><option value="6">1/32 note</option><option value="16">⅛ triplet</option><option value="8">1/16 triplet</option></select></label></div>
+            <label>Move by<select id="step"><option value="24">⅛ note</option><option value="12" selected>1/16 note</option><option value="6">1/32 note</option><option value="16">⅛ triplet</option><option value="8">1/16 triplet</option></select></label>
+            <label>Syllable<input id="lyric" type="text" maxlength="40" autocomplete="off" placeholder="None"></label></div>
           <div class="pair movement"><button type="button" id="earlier">← Earlier</button><button type="button" id="later">Later →</button></div>
           <label class="check"><input id="ripple" type="checkbox">Shift following notes</label>
           <button class="primary wide">Apply changes</button>
@@ -100,8 +101,9 @@
   </form></dialog>
   <dialog id="upload" aria-labelledby="uploadTitle"><form id="uploadForm"><span class="dialog-icon"><svg class="icon"><use href="#i-import"/></svg></span><h2 id="uploadTitle">Import a recording</h2><p>Your MP3 is transcribed on this computer.</p>
     <label>MP3 file<input id="file" type="file" accept=".mp3,audio/mpeg" required></label><label>Language for lyric alignment<select id="language"><option value="ko">Korean / mixed Korean</option><option value="en">English</option></select></label>
+    <label>Lyrics (optional)<textarea id="lyrics" rows="6" maxlength="20000" spellcheck="false" placeholder="Paste the words as they are sung, with repeated parts written out. They stay on this computer."></textarea></label>
     <div class="actions"><button id="cancel" type="button">Cancel</button><button class="primary" id="send">Transcribe</button></div><p id="uploadError" role="alert"></p></form></dialog>
   <footer id="credits" class="wrap" hidden>Salamander Grand Piano by Alexander Holm <span>·</span> <a href="/samples/manifest.json">CC BY 3.0 credits</a></footer>
-  <script type="module" src="/app.js?v=tempo-header"></script>
+  <script type="module" src="/app.js?v=lyrics"></script>
 </body>
 </html>

@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -82,17 +83,16 @@ def main():
         "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(local)]))
     save_json(audio_dir / "probe.json", probe)
     fullmix = decode(local)
-    full_arrays = extract(fullmix)
+    # The processor measures the full mix while the graphics card separates the voice.
+    processor = ThreadPoolExecutor(2)
+    measuring = processor.submit(extract, fullmix)
+    checking = processor.submit(lambda: {relative:sha256(RVC / relative) for relative in ASSETS})
+    frames = int(np.ceil(len(fullmix)/HOP))
     common = dict(authorization, script_sha256=sha256(Path(__file__)), source_path=str(local),
                   feature_script_sha256=sha256(Path(__file__).with_name("audio_features.py")),
-                  frames=len(full_arrays["times_s"]), decoded_samples=len(fullmix), duration_s=len(fullmix)/SR,
+                  frames=frames, decoded_samples=len(fullmix), duration_s=len(fullmix)/SR,
                   sample_rate=SR, hop_samples=HOP, hop_s=HOP/SR, midi_min=int(MIDI[0]), midi_max=int(MIDI[-1]),
                   time_origin_s=0.0, time_semantics="Centered windows; no source trimming; exact 20ms timestamps")
-    save_features(feature_dir / "audio_features.npz", full_arrays, common, schema_version="fullmix_cpu_20ms_v1")
-    print(json.dumps(dict(id=args.id, stage="fullmix_complete", frames=common["frames"])), flush=True)
-    assets = {relative:sha256(RVC / relative) for relative in ASSETS}
-    if assets != ASSETS:
-        raise ValueError("Frozen inference model hash mismatch")
     sys.path.insert(0, str(RVC))
     os.chdir(RVC)
     sys.argv = [sys.argv[0]]
@@ -105,6 +105,9 @@ def main():
     sys.modules["infer"] = inference_namespace
     from infer.rmvpe import RMVPE
 
+    assets = checking.result()
+    if assets != ASSETS:
+        raise ValueError("Frozen inference model hash mismatch")
     torch.set_num_threads(2)
     stem_details = {}
     if vocal_input:
@@ -141,6 +144,7 @@ def main():
         del raw_vocal, mix, separator
         torch.cuda.empty_cache()
     vocal = librosa.util.fix_length(vocal, size=len(fullmix)).astype(np.float32)
+    measuring_voice = processor.submit(extract, vocal)
     accompaniment = fullmix-vocal
     vocal_path, accompaniment_path = audio_dir / "vocals.wav", audio_dir / "accompaniment.wav"
     sf.write(vocal_path,vocal,SR,subtype="FLOAT")
@@ -149,7 +153,10 @@ def main():
                          vocal_sha256=sha256(vocal_path), accompaniment_sha256=sha256(accompaniment_path),
                          sample_rate=SR, samples=len(vocal), ffmpeg_mono_gain_aligned=True)
     save_json(audio_dir / "stems.json",stem_metadata)
-    vocal_arrays = extract(vocal)
+    full_arrays = measuring.result()
+    save_features(feature_dir / "audio_features.npz", full_arrays, common, schema_version="fullmix_cpu_20ms_v1")
+    print(json.dumps(dict(id=args.id, stage="fullmix_complete", frames=common["frames"])), flush=True)
+    vocal_arrays = measuring_voice.result()
     if not np.array_equal(vocal_arrays["times_s"],full_arrays["times_s"]):
         raise ValueError("Fullmix and vocal time grids differ")
     device="cuda:0" if torch.cuda.is_available() else "cpu"
@@ -163,7 +170,7 @@ def main():
                   pretrained_models_frozen=True,neural_training=False)
     verification=dict(id=args.id,split=args.split,training_eligible=False,original_unchanged=sha256(source)==source_hash,
                       frames=common["frames"],duration_s=common["duration_s"],all_finite=True,
-                      exact_fullmix_vocal_time_grid=True,assets_unchanged=all(sha256(RVC/k)==v for k,v in ASSETS.items()),
+                      exact_fullmix_vocal_time_grid=True,
                       elapsed_s=time.monotonic()-started,score_used=False,neural_training=False)
     save_json(folder / "audio_verification.json",verification)
     print(json.dumps(dict(verification,feature_directory=str(feature_dir))),flush=True)

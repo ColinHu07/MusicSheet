@@ -19,6 +19,7 @@ from uuid import uuid4
 import xml.etree.ElementTree as ET
 
 from pipeline import BACKEND, check_backend, ROOT, read, write, run_job
+from musicsheet.strings import RANGE, load_model, part_score
 from notation import engrave, import_example, midi, pdf, render_pages, validate, read_musicxml, with_tempo_header
 
 STATIC=Path(__file__).parent/'web'
@@ -26,6 +27,7 @@ BANK=BACKEND/'data/instruments/salamander_subset'
 lock=threading.RLock()
 worker=ThreadPoolExecutor(max_workers=1)
 MAX_UPLOAD=160*1024*1024
+MAX_LYRICS=60000
 
 
 def latest(job):
@@ -137,6 +139,12 @@ def initialize(store):
 @lru_cache(maxsize=6)
 def score_xml(revision):
     return with_tempo_header((revision/'score.musicxml').read_text(encoding='utf8'))
+
+
+@lru_cache(maxsize=6)
+def part_xml(revision,title,part):
+    """The same revision written for viola or cello."""
+    return with_tempo_header(engrave(part_score(read(revision/'score.json'),part,load_model()),title))
 
 
 @lru_cache(maxsize=6)
@@ -288,6 +296,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.obj(rendered)
         if action in ('musicxml','mid','pdf'):
             suffix=action
+            part=parse_qs(u.query).get('part',['violin'])[0]
+            if part in RANGE:
+                with lock:
+                    if suffix=='mid':content=midi(part_score(read(folder/'score.json'),part,load_model()))
+                    else:
+                        content=part_xml(folder,info['title'],part)
+                        content=pdf(render_pages(content),f"{info['title']} ({part})") if suffix=='pdf' else content.encode('utf8')
+                return self.reply(content,{'pdf':'application/pdf','musicxml':'application/vnd.recordare.musicxml+xml','mid':'audio/midi'}[suffix],extra={'Content-Disposition':f'attachment; filename="{part}-r{rev}.{suffix}"'})
             with lock:
                 if suffix=='musicxml':
                     content=score_xml(folder).encode('utf8')
@@ -311,11 +327,16 @@ class Handler(BaseHTTPRequestHandler):
         name=q.get('name',['Untitled'])[0]
         language=q.get('language',['ko'])[0]
         if language not in ('ko','en'):raise ValueError('Choose Korean or English.')
+        # Pasted lyrics travel in front of the recording, so they never appear in an address or a log.
+        words=int(q.get('lyrics',['0'])[0])
+        if not 0<=words<=min(MAX_LYRICS,length-1):raise ValueError('These lyrics are too long.')
         title=Path(name).stem.strip()[:120] or 'Untitled'
         job=self.server.store/uuid4().hex
         job.mkdir()
         try:
-            remaining=length
+            text=self.rfile.read(words).decode('utf-8').strip() if words else ''
+            if text:(job/'lyrics.txt').write_text(text,encoding='utf-8')
+            remaining=length-words
             with (job/'original.mp3').open('wb') as audio:
                 while remaining:
                     chunk=self.rfile.read(min(262144,remaining))

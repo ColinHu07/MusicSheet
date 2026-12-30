@@ -27,7 +27,15 @@ const base = () => '/api/projects/' + project.id + '/';
 const rate = () => Number($('speed').value);
 const step = () => Number($('step').value);
 const byId = () => score?.notes.find(n => n.id === selected);
-const startSec = tick => score.phase + tick * 60 / (ticksPerBeat * score.bpm);
+// score.beats lines the recording up with a steady clock when the song's tempo drifts.
+const bend = (t, from, to) => {
+  const k = score.beats;
+  if (!k || k.length < 2) return t;
+  let i = 0;
+  while (i < k.length - 2 && k[i+1][from] <= t) i++;
+  return k[i][to] + (t - k[i][from]) * (k[i+1][to] - k[i][to]) / (k[i+1][from] - k[i][from]);
+};
+const startSec = tick => bend(score.phase + tick * 60 / (ticksPerBeat * score.bpm), 1, 0);
 const time = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 const endSec = () => Math.max(score.duration, startSec(score.notes.at(-1)?.end || 0));
 const pitchName = m => (score.fifths > 0 ? ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'] :
@@ -56,6 +64,7 @@ function fields() {
     $('bar').value = 1 + Math.floor(n.start/ticksPerBar);
     $('beat').value = +(1 + n.start%ticksPerBar/ticksPerBeat).toFixed(5);
     $('length').value = +((n.end-n.start)/ticksPerBeat).toFixed(5);
+    $('lyric').value = n.lyric?.text || ''; $('lyric').placeholder = n.lyric?.held ? 'Held from before' : 'None';
     $('location').textContent = 'Bar ' + $('bar').value + ' · Beat ' + $('beat').value;
   } else $('location').textContent = 'Select a note on the score.';
   controls();
@@ -118,6 +127,7 @@ async function render() {
   highlight();
   for (const [id,format] of [['xml','musicxml'],['mid','mid'],['pdf','pdf']]) $(id).href=(format==='mid'?'':engravingOrigin)+base()+format+'?v='+version;
   $('baseline').href=engravingOrigin+base()+'musicxml?v=0';
+  for (const part of ['viola','cello']) $(part).href=engravingOrigin+base()+'pdf?v='+version+'&part='+part;
 }
 function jobTiming(p) {
   if(p.status==='failed')return 'Transcription stopped';
@@ -320,6 +330,7 @@ async function openProject(id) {
     clearTimeout(slowLoad); endLoading();
     busy=false; selected=score.notes[0]?.id; fields(); highlight(); paintClock();
     $('saved').textContent=version?'Saved · r'+version:'Model original';
+    if(!version && score.lyrics_note)showError(Error(score.lyrics_note));
   };
   await refresh().catch(failed);
 }
@@ -353,9 +364,10 @@ function applyDraft() {
   const start=Math.round((bar-1)*ticksPerBar+(beat-1)*ticksPerBeat), length=Math.round(Number($('length').value)*ticksPerBeat);
   if(!Number.isInteger(bar)||bar<1||beat<1||beat>=5||length<=0||start<0)throw Error('Check the bar, beat and positive note length.');
   const end=start+length;
-  if(start===n.start && end===n.end && pitch===n.pitch)return;
+  const text=$('lyric').value.trim(), lyric=text===(n.lyric?.text||'')?n.lyric:text?{text,syllabic:n.lyric?.syllabic||'single'}:undefined;
+  if(start===n.start && end===n.end && pitch===n.pitch && lyric===n.lyric)return;
   const delta=$('ripple').checked?end-n.end:0;
-  const changed=score.notes.map(x=>x.id===n.id?{...x,start,end,pitch}:delta && x.start>=n.end?{...x,start:x.start+delta,end:x.end+delta}:x);
+  const changed=score.notes.map(x=>x.id===n.id?{...x,start,end,pitch,lyric}:delta && x.start>=n.end?{...x,start:x.start+delta,end:x.end+delta}:x);
   return save(changed,n.id);
 }
 $('editor').onsubmit=e=>{e.preventDefault();try{applyDraft()}catch(err){showError(err)}};
@@ -373,7 +385,7 @@ $('undo').onclick=()=>{if(past.length)save(...past.at(-1),'undo')};
 $('redo').onclick=()=>{if(future.length)save(...future.at(-1),'redo')};
 $('delete').onclick=()=>{const i=score.notes.findIndex(n=>n.id===selected);save(score.notes.filter(n=>n.id!==selected),score.notes[i+1]?.id||score.notes[i-1]?.id)};
 $('insert').onclick=()=>{
-  const t=Math.max(0,Math.round((pos-score.phase)*score.bpm*ticksPerBeat/(60*step()))*step());
+  const t=Math.max(0,Math.round((bend(pos,0,1)-score.phase)*score.bpm*ticksPerBeat/(60*step()))*step());
   const near=byId();const start=near && Math.abs(pos-startSec(near.start))<.001?near.start:t;
   const note={id:crypto.randomUUID(),pitch:near?.pitch??72,start,end:start+step(),velocity:near?.velocity??80};
   const notes=score.notes.map(n=>$('ripple').checked && n.start>=start?{...n,start:n.start+step(),end:n.end+step()}:n);
@@ -383,7 +395,7 @@ $('split').onclick=()=>{
   const n=byId(),len=n.end-n.start;
   const unit=(n.start%3||n.end%3)?8:3,mid=n.start+Math.round(len/2/unit)*unit;
   if(mid<=n.start||mid>=n.end)return showError(Error('This note is too short to split on its grid.'));
-  const second={...n,id:crypto.randomUUID(),start:mid};
+  const second={...n,id:crypto.randomUUID(),start:mid,lyric:n.lyric?{held:true}:undefined};
   save([...score.notes.map(x=>x.id===n.id?{...x,end:mid}:x),second],second.id);
 };
 $('join').onclick=()=>{
@@ -518,8 +530,9 @@ $('cancel').onclick=()=>$('upload').close();
 $('uploadForm').onsubmit=async e=>{
   e.preventDefault();const f=$('file').files[0];if(!f)return;
   $('send').disabled=true;$('uploadError').textContent='Uploading…';
-  try{const p=await api('/api/projects?'+new URLSearchParams({name:f.name,language:$('language').value}),{method:'POST',body:f});
-    $('upload').close();location.hash=p.id;
+  const text=new Blob([$('lyrics').value.trim()]);
+  try{const p=await api('/api/projects?'+new URLSearchParams({name:f.name,language:$('language').value,lyrics:text.size}),{method:'POST',body:new Blob([text,f])});
+    $('lyrics').value='';$('upload').close();location.hash=p.id;
   }catch(err){$('uploadError').textContent=err.message;}finally{$('send').disabled=false}
 };
 document.addEventListener('keydown',e=>{

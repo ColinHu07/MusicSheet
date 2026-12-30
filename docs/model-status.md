@@ -1,5 +1,33 @@
 # Model status and provenance
 
+## Current model
+
+Studio's current model, as of December 30, 2026, is the syllable listener. It
+finds where each sung syllable starts, gives it one pitch, and writes the melody
+in violin range.
+
+| Step | File | Weights |
+| --- | --- | --- |
+| Syllable starts and pitch | `musicsheet/syllable_listener.py` | included, `checkpoints/syllable_listener_20261225_v1` |
+| What fits the song | `musicsheet/rhythm_sense.py` | not included, `checkpoints/rhythm_sense_20261227_v1` |
+| How sheets write it | `musicsheet/sheet_sense.py` | not included, `checkpoints/sheet_sense_20261227_v1` |
+| Viola and cello octaves | `musicsheet/strings.py` | not included, `checkpoints/string_parts_20261229_v1` |
+
+The three files that are not included were learned from published sheet music.
+Each step is skipped when its file is missing (viola and cello then use a simple
+range rule), so a fresh clone gives weaker results than the full model. The
+separation, note and speech models it builds on come from other projects under
+their own licenses and are not included either; see [Studio setup](studio.md).
+
+On 179 full recordings, each scored by a version that had not trained on it, the
+full model writes 85.6% of the printed notes at the right place, 73.6% also at
+the right pitch (octave aside), and 57.8% also with the right length. Without
+the last step those are 82.1%, 68.0% and 51.1%.
+
+Everything below describes earlier models, kept for reference.
+
+## Earlier source release
+
 This source release imports the local transcription work through November 12,
 2026. `import_manifest.json` records original component hashes and extracted
 definitions. Device/path adapters make inference portable; they do not retrain
