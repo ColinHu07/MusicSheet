@@ -18,6 +18,7 @@ SPAN=14                 # widest left-hand grip, a ninth
 HAND=4                  # most notes struck together
 LAGS=(8,16,32,64,128)   # sixteenths ago whose grips are shown to the network again
 FAR=130                 # how many sixteenths back the network tells apart
+FLOOR=4                 # below this many strikes a bar the network is nudged to play more
 LEVELS=dict(auto=0,easy=1,medium=2,busy=3)
 WEIGHTS=Path(__file__).resolve().parents[1]/'checkpoints/piano_left_hand_20261230_v1/weights.npz'
 
@@ -88,13 +89,16 @@ class Network:
         return self._norm(x,w['nf'])@w['out']+w['ob']
 
 
-def learned_left(pitch,attack,chord,bpm,weights,level=0,heat=.5,seed=0,strike_heat=.75):
+def learned_left(pitch,attack,chord,bpm,weights,level=0,heat=.5,seed=0,strike_heat=.9,floor=FLOOR,push=1.):
     """Pitches struck by the left hand on every sixteenth. heat: how freely pitches are drawn, strike_heat: whether to strike
-    at all. Too low, and silence, the likelier choice on most sixteenths, takes over."""
+    at all. Too low, and silence, the likelier choice on most sixteenths, takes over.
+    Songs whose chords last whole bars can lock it into one long note a bar, so when the last two bars
+    held fewer than floor strikes a bar, striking is made likelier by push for each one missing."""
     net=Network(weights,evidence(pitch,attack,chord,bpm,level));rng=np.random.default_rng(seed)
     edges=np.zeros((len(pitch),2),int);symbols=len(weights['ob']);out=[];last=last_pitch=0
     for i in range(len(pitch)):
         base=24+chord[i//8]%12-8;grip=[]
+        thin=0 if i<16 else max(0,floor-sum(map(bool,out[-32:]))*16/min(i,32))
         past=np.concatenate([edges[i-k]*(i>=k) for k in LAGS])
         while True:
             z=np.array(net.next(i,last,last_pitch,min(len(grip),HAND),past),float)
@@ -103,7 +107,7 @@ def learned_left(pitch,attack,chord,bpm,weights,level=0,heat=.5,seed=0,strike_he
             if grip:ok&=(p>grip[-1])&(p<=grip[0]+SPAN)
             if len(grip)==HAND:ok[:]=False
             ok[0]=True;z[~ok]=-np.inf
-            struck=np.logaddexp.reduce(z[1:])-z[0]
+            struck=np.logaddexp.reduce(z[1:])-z[0]+(0 if grip else push*thin)
             if not ok[1:].any() or rng.random()>=1/(1+np.exp(-np.clip(struck/strike_heat,-50,50))):k=0
             else:k=1+int((z[1:]/heat+rng.gumbel(size=symbols-1)).argmax())
             last=k;last_pitch=0 if k==0 else int(p[k])-LOW+1
@@ -130,7 +134,7 @@ def agreement(a,b):
     return (2*len(a&b)+len(names(a)&names(b)))/max(len(a)+len(b),1)
 
 
-def left_hand(score,weights=None,level='auto',tries=3):
+def left_hand(score,weights=None,level='medium',tries=3):
     """Grips as dicts with start, end (ticks) and pitches. Each is held to the next one or to the end of its bar."""
     pitch,attack,named=song_grid(score['notes'],score.get('chords') or ());chord=filled(named)
     if not score['notes'] or chord is None:return []
@@ -147,6 +151,7 @@ def two_staves(xml,grips,fifths,key_changes=()):
     """Add the left hand as a second staff under a one-voice score from musicsheet.rhythm.musicxml."""
     root=ET.fromstring(xml);key_changes=dict(key_changes)
     for name in root.iter('part-name'):name.text='Piano'
+    for name in root.iter('part-abbreviation'):name.text='Pno.'
     for name in root.iter('instrument-name'):name.text='Piano'
     for program in root.iter('midi-program'):program.text='1'
     title=root.find('work/work-title')
