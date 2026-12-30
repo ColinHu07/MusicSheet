@@ -22,7 +22,7 @@ def song(bars=8, fifths=0):
 def fake_weights(seed=0, d=16, heads=2):
     rng = np.random.default_rng(seed)
     n = lambda *s: rng.normal(0, .3, s).astype(np.float32)
-    w = dict(c1=n(101, d), c0=n(d), c2=n(d, d), tok=n(46, d), ab=n(64, d), cnt=n(6, d), out=n(d, 46), ob=n(46), nf=np.ones(d))
+    w = dict(c1=n(101, d), c0=n(d), c2=n(d, d), tok=n(46, d), ab=n(64, d), cnt=n(6, d), lag=n(10, 46, d), out=n(d, 46), ob=n(46), nf=np.ones(d))
     w.update(q0=n(d, 3*d), o0=n(d, d), u0=n(d, 4*d), v0=n(4*d, d), ub0=n(4*d), r0=n(heads, piano.FAR), n0=np.ones(d), m0=np.ones(d))
     return w
 

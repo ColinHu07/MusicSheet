@@ -16,6 +16,7 @@ STEP=BAR//16
 LOW,HIGH=28,60          # E1 to middle C
 SPAN=14                 # widest left-hand grip, a ninth
 HAND=4                  # most notes struck together
+LAGS=(8,16,32,64,128)   # sixteenths ago whose grips are shown to the network again
 FAR=130                 # how many sixteenths back the network tells apart
 LEVELS=dict(auto=0,easy=1,medium=2,busy=3)
 WEIGHTS=Path(__file__).resolve().parents[1]/'checkpoints/piano_left_hand_20261230_v1/weights.npz'
@@ -74,9 +75,9 @@ class Network:
 
     def _norm(self,x,g):return g*x/np.sqrt((x*x).mean()+1e-6)
 
-    def next(self,step,last,last_pitch,count):
+    def next(self,step,last,last_pitch,count,past):
         """Log scores for the next symbol on this sixteenth."""
-        w=self.w;x=self.seen[step]+w['tok'][last]+w['ab'][last_pitch]+w['cnt'][count]
+        w=self.w;x=self.seen[step]+w['tok'][last]+w['ab'][last_pitch]+w['cnt'][count]+w['lag'][np.arange(len(past)),past].sum(0)
         self.steps.append(step);keep=4*FAR;back=np.minimum(step-np.array(self.steps[-keep:]),FAR-1);d=len(x)//self.heads
         for i in range(self.layers):
             q,k,v=((self._norm(x,w[f'n{i}'])@w[f'q{i}']).reshape(3,self.heads,d));self.past[i].append((k,v))
@@ -87,24 +88,29 @@ class Network:
         return self._norm(x,w['nf'])@w['out']+w['ob']
 
 
-def learned_left(pitch,attack,chord,bpm,weights,level=0,heat=.6,seed=0):
-    """Pitches struck by the left hand on every sixteenth."""
+def learned_left(pitch,attack,chord,bpm,weights,level=0,heat=.5,seed=0,strike_heat=.75):
+    """Pitches struck by the left hand on every sixteenth. heat: how freely pitches are drawn, strike_heat: whether to strike
+    at all. Too low, and silence, the likelier choice on most sixteenths, takes over."""
     net=Network(weights,evidence(pitch,attack,chord,bpm,level));rng=np.random.default_rng(seed)
-    symbols=len(weights['ob']);out=[];last=last_pitch=0
+    edges=np.zeros((len(pitch),2),int);symbols=len(weights['ob']);out=[];last=last_pitch=0
     for i in range(len(pitch)):
         base=24+chord[i//8]%12-8;grip=[]
+        past=np.concatenate([edges[i-k]*(i>=k) for k in LAGS])
         while True:
-            z=np.array(net.next(i,last,last_pitch,min(len(grip),HAND)),float)
+            z=np.array(net.next(i,last,last_pitch,min(len(grip),HAND),past),float)
             p=np.arange(symbols)+base;ok=(p>=LOW)&(p<=HIGH)
             if pitch[i]:ok&=p<pitch[i]
             if grip:ok&=(p>grip[-1])&(p<=grip[0]+SPAN)
             if len(grip)==HAND:ok[:]=False
             ok[0]=True;z[~ok]=-np.inf
-            k=int(z.argmax()) if heat<=0 else int((z/heat+rng.gumbel(size=symbols)).argmax())
+            struck=np.logaddexp.reduce(z[1:])-z[0]
+            if not ok[1:].any() or rng.random()>=1/(1+np.exp(-np.clip(struck/strike_heat,-50,50))):k=0
+            else:k=1+int((z[1:]/heat+rng.gumbel(size=symbols-1)).argmax())
             last=k;last_pitch=0 if k==0 else int(p[k])-LOW+1
             if k==0:break
             grip.append(int(p[k]))
         out.append(grip)
+        if grip:edges[i]=grip[0]-base,grip[-1]-base
     return out
 
 
@@ -118,11 +124,20 @@ def pattern_left(pitch,chord):
     return out
 
 
-def left_hand(score,weights=None,level='auto',heat=.6,seed=0):
+def agreement(a,b):
+    """How many notes two left hands share, counting octaves by half."""
+    a,b=({(i,p) for i,g in enumerate(x) for p in g} for x in (a,b));names=lambda x:{(i,p%12) for i,p in x}
+    return (2*len(a&b)+len(names(a)&names(b)))/max(len(a)+len(b),1)
+
+
+def left_hand(score,weights=None,level='auto',tries=3):
     """Grips as dicts with start, end (ticks) and pitches. Each is held to the next one or to the end of its bar."""
     pitch,attack,named=song_grid(score['notes'],score.get('chords') or ());chord=filled(named)
     if not score['notes'] or chord is None:return []
-    struck=(learned_left(pitch,attack,chord,score['bpm'],weights,LEVELS[level],heat,seed) if weights else pattern_left(pitch,chord))
+    if weights:      # of a few versions, the one most like the others
+        versions=[learned_left(pitch,attack,chord,score['bpm'],weights,LEVELS[level],seed=k) for k in range(tries)]
+        struck=max(versions,key=lambda v:sum(agreement(v,o) for o in versions))
+    else:struck=pattern_left(pitch,chord)
     entry=8*int(np.flatnonzero(named>=0)[0])       # nothing before the first chord
     at=[i for i,g in enumerate(struck) if g and i>=entry]
     return [dict(start=i*STEP,end=min(j,(i//16+1)*16)*STEP,pitches=struck[i]) for i,j in zip(at,at[1:]+[len(struck)])]
