@@ -1,6 +1,5 @@
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'scripts/melody_studio'), str(ROOT/'scripts/melody_studio/workers')]
 import pipeline
 import words
+from helper import Helper
 from together import Together
 
 
@@ -38,21 +38,100 @@ def test_pasted_lyrics_need_no_extra_reading():
     assert words.readings('ko', pasted=True) == [] and words.readings('en') == [('en', -12)]
 
 
-def test_steps_run_side_by_side_and_failures_wait():
-    meet, done = threading.Barrier(2, timeout=10), []
-
-    def fail():
-        raise subprocess.CalledProcessError(1, 'step')
-    # Each side waits for the other, so this only ends if both run at once.
-    pipeline.side_by_side([lambda: (meet.wait(), done.append('a'))], [lambda: (meet.wait(), done.append('b')), fail, lambda: done.append('never')])
-    assert sorted(done) == ['a', 'b']
-
-
 def test_no_graphics_card_means_one_at_a_time(monkeypatch):
     def missing(*args, **kwargs):
         raise FileNotFoundError
     monkeypatch.setattr(pipeline.subprocess, 'run', missing)
-    assert pipeline.room_for_two() is False
+    assert pipeline.room_for(1, 0) is False
+
+
+def test_a_step_beside_reports_its_failure():
+    def fail():
+        raise subprocess.CalledProcessError(1, 'step')
+    pipeline.Beside(lambda: None).join()
+    with pytest.raises(subprocess.CalledProcessError):
+        pipeline.Beside(fail).join()
+
+
+def test_helper_keeps_going_after_a_failed_step(tmp_path):
+    child = tmp_path/'child.py'
+    child.write_text(f"""import os, sys
+sys.path.insert(0, {str(ROOT/'scripts/melody_studio')!r})
+from helper import serve
+seen = []
+def note(x):
+    print('printed', x)
+    if x == 'bad': raise ValueError(x)
+    if x == 'gone': os._exit(3)
+    seen.append(x)
+    assert len(seen) == int(x)
+serve(dict(note=note))
+""", encoding='utf-8')
+    with (tmp_path/'log').open('w') as log:
+        helper = Helper([sys.executable, str(child)], log)
+    helper.ask('note', 1)
+    with pytest.raises(subprocess.CalledProcessError):
+        helper.ask('note', 'bad')
+    helper.ask('note', 2)
+    with pytest.raises(subprocess.CalledProcessError):
+        helper.ask('note', 'gone')
+    helper.close()
+    text = (tmp_path/'log').read_text()
+    assert 'printed 1' in text and 'ValueError: bad' in text
+
+
+@pytest.mark.parametrize('early,broken', [(True, False), (False, False), (True, True)])
+def test_all_steps_run_once_with_or_without_the_shared_process(tmp_path, monkeypatch, early, broken):
+    import json
+    import types
+    job, done = tmp_path/'job', []
+    job.mkdir()
+    (job/'info.json').write_text('{"language": "ko"}')
+    work = tmp_path/'data/melody_studio/job'
+    monkeypatch.setattr(pipeline, 'ROOT', tmp_path)
+    monkeypatch.setattr(pipeline, 'BACKEND', tmp_path)
+    monkeypatch.setattr(pipeline, 'check_backend', lambda: None)
+    monkeypatch.setattr(pipeline, 'room_for', lambda *need: early)
+
+    def finish(kind):
+        done.append(kind)
+        folder = dict(rosvot='rosvot_vocals', game='game_medium_vocals').get(kind)
+        if folder:
+            for i in range(2):
+                (work/folder/f'clip{i:04}').mkdir(parents=True, exist_ok=True)
+                (work/folder/f'clip{i:04}/predictions.json').write_text('{"notes": []}')
+                (work/folder/f'clip{i:04}/features.npz').touch()
+        elif kind == 'listen':
+            (job/'prediction.json').write_text('{"notes": []}')
+
+    def run(command, **options):
+        name = Path(command[1]).stem
+        kind = dict(rosvot='rosvot', syllable_listener='listen').get(name) or command[2]
+        if kind == 'voice':
+            (work/'track').mkdir()
+            (work/'track/audio_verification.json').write_text('{"duration_s": 44}')
+            (work/'lyrics/track').mkdir(parents=True)
+            (work/'lyrics/track/phonetics.npz').touch()
+        finish(kind)
+
+    class Shared:
+        def __init__(self, *args, **options):
+            pass
+
+        def ask(self, kind, *rest):
+            if broken:
+                raise subprocess.CalledProcessError(1, kind)
+            finish(kind)
+
+        def close(self):
+            done.append('closed')
+    monkeypatch.setattr(pipeline.subprocess, 'run', run)
+    monkeypatch.setattr(pipeline, 'Helper', Shared)
+    monkeypatch.setitem(sys.modules, 'notation', types.SimpleNamespace(arrange=lambda notes, features, duration: dict(notes=notes)))
+    assert pipeline.run_job(job, lambda text: None) == dict(notes=[])
+    steps = [d for d in done if d != 'closed']
+    assert sorted(steps) == ['asr', 'game', 'listen', 'phones', 'rosvot', 'voice']
+    assert steps[0] == 'voice' and steps[-1] == 'listen' and done.count('closed') == (3 if broken else 1)
 
 
 class Speech:

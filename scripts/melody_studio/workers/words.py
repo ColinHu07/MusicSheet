@@ -192,6 +192,7 @@ def asr_stage(tracks):
             continue
         if model is None:
             model = load_whisper()
+            (OUT/'speech_model_loaded').touch()
         source = song_source(song)
         audio = audio16(source)
         language = 'en' if song in ENGLISH else 'ko'
