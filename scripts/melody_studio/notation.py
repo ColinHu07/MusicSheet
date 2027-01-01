@@ -523,6 +523,8 @@ def pdf(pages,title):
         if font not in pdfmetrics.getRegisteredFontNames():
             pdfmetrics.registerFont(TTFont(font,str(local_font)))
     hangul_font=korean_font()
+    if font=='Helvetica-Bold' and hangul_font and re.search('[\u1100-\uffef]',title):
+        font=hangul_font
     heading=Paragraph(escape(title),ParagraphStyle('sheetTitle',fontName=font,fontSize=15,leading=19,wordWrap='CJK'))
     _,heading_height=heading.wrap(width-50,height)
     heading_bottom=height-20-heading_height

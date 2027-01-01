@@ -23,7 +23,7 @@
     <label for="lyrics">Lyrics (optional)</label>
     <textarea id="lyrics" rows="5" maxlength="20000" placeholder="Paste them as they are sung, with repeats written out"></textarea>
     <button id="go" disabled>Make the sheet</button>
-    <p class="small">Songs and sheets are deleted after a day.</p>
+    <p class="small" id="kept">Songs and sheets are deleted after a day.</p>
   </form>
 
   <section id="wait" hidden aria-live="polite">
@@ -42,6 +42,16 @@
   </section>
 
   <p id="error" role="alert" hidden></p>
+
+  <footer id="public" class="small" hidden>
+    <p>Free and non-commercial. Only add recordings that you are allowed to use, and use the sheets for yourself.</p>
+    <details><summary>Made with</summary>
+      <p>Singing notes: <a href="https://github.com/openvpi/GAME">GAME</a> by Team OpenVPI (models under
+      <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>) and
+      <a href="https://github.com/RickyL-2000/ROSVOT">ROSVOT</a> by Ruiqi Li and others.
+      Voice separation: BS-RoFormer by viperx. Pitch: RMVPE. Words: Whisper by OpenAI through faster-whisper.
+      Speech sounds: wav2vec 2.0 by Meta. Notation: Verovio.</p></details>
+  </footer>
 </main>
 <script src="/share.js"></script>
 </html>

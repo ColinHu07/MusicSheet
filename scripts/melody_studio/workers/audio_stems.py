@@ -27,12 +27,18 @@ RVC = ROOT / "vendor/rvc-2.3.260718/RVC20260718Nvidia50x0"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audio_features import HOP, SR, decode, extract, save_json, sha256
 
+# A graphics card is expected. MUSICSHEET_DEVICE=cpu is for checking an installation without one; it is very slow.
+DEVICE = "cpu" if os.environ.get("MUSICSHEET_DEVICE") == "cpu" else "cuda:0"
+
 ASSETS = {
     "assets/uvr5_weights/model_bs_roformer_ep_317_sdr_12.9755.ckpt":
         "414b7ea8e3f57485282886f0bae273a898e02b9ca14524cdefa0fb9f5784e4d1",
     "assets/rmvpe/rmvpe.pt":
         "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193",
 }
+# The same separation model as its author released it. It replaces the packaged copy above where that is not available.
+RELEASED = {"assets/uvr5_weights/model_bs_roformer_ep_317_sdr_12.9755.ckpt":
+            "5b84f37e8d444c8cb30c79d77f613a41c05868ff9c9ac6c7049c00aefae115aa"}
 
 
 def decode_stereo(path: Path) -> np.ndarray:
@@ -55,7 +61,7 @@ def separate(mix, separator, torch, source_id):
             gain = min(1.0, .95 / max(float(np.max(np.abs(chunk))), 1e-9))
             with open(os.devnull, "w") as progress_sink, contextlib.redirect_stderr(progress_sink):
                 result = separator.demix_track(separator.model, torch.from_numpy(chunk * gain),
-                                               torch.device("cuda:0"))["vocals"]
+                                               torch.device(DEVICE))["vocals"]
             result = np.asarray(result, dtype=np.float32) / gain
             if result.shape != chunk.shape or not np.isfinite(result).all():
                 raise ValueError("Invalid separator output")

@@ -23,6 +23,7 @@ def main():
     # Without these, CUDA times many convolution methods for every new clip length, and keeps memory it no longer needs.
     providers=[('CUDAExecutionProvider',{'arena_extend_strategy':'kSameAsRequested','cudnn_conv_algo_search':'HEURISTIC',
         'cudnn_conv_use_max_workspace':'0'}),'CPUExecutionProvider']
+    if not torch.cuda.is_available():providers=providers[1:]          # asking for CUDA without a card crashes on Linux
     sessions={n:ort.InferenceSession(str(args.model/(n+'.onnx')),so,providers=providers) for n in ['encoder','segmenter','estimator','bd2dur','dur2bd']}
     cfg=read(args.model/'config.json');sr=cfg['samplerate'];dt=cfg['timestep']
     items=read(RUN/'audio_manifest.json')

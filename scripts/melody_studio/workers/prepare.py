@@ -20,7 +20,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audio_features import ROOT, SR, HOP, MIDI, decode, extract, save_json, sha256
-from audio_stems import ASSETS, RVC, decode_stereo, rmvpe_evidence, separate
+from audio_stems import ASSETS, DEVICE, RELEASED, RVC, decode_stereo, rmvpe_evidence, separate
 import numpy as np
 
 
@@ -106,7 +106,7 @@ def main():
     from infer.rmvpe import RMVPE
 
     assets = checking.result()
-    if assets != ASSETS:
+    if assets not in (ASSETS, dict(ASSETS, **RELEASED)):
         raise ValueError("Frozen inference model hash mismatch")
     torch.set_num_threads(2)
     stem_details = {}
@@ -129,11 +129,11 @@ def main():
                                 reused_accompaniment_sha256=sha256(accompaniment_input),
                                 reused_stem_reconstruction_relative_rms_error=reconstruction_error)
     else:
-        if not torch.cuda.is_available():
+        if DEVICE != "cpu" and not torch.cuda.is_available():
             raise RuntimeError("Local BS-Roformer stem preparation requires CUDA")
         from tools.uvr5.bsroformer import Roformer_Loader
         asset = RVC / "assets/uvr5_weights/model_bs_roformer_ep_317_sdr_12.9755.ckpt"
-        separator = Roformer_Loader(str(asset), str(asset.with_suffix(".yaml")), torch.device("cuda:0"), True)
+        separator = Roformer_Loader(str(asset), str(asset.with_suffix(".yaml")), torch.device(DEVICE), DEVICE != "cpu")
         separator.config["inference"]["batch_size"] = 1
         separator.config["audio"]["chunk_size"] = 88200
         separator.model.eval()
