@@ -1,4 +1,4 @@
-# Everything the three Windows runtimes of Studio provide, in one Linux environment (Python 3.11, CUDA 12.6).
+# Everything the three Windows runtimes of Studio provide, in one environment for Python 3.11.
 torch==2.7.1
 torchaudio==2.7.1
 numpy==1.26.4
@@ -15,13 +15,14 @@ gdown
 transformers==4.49.0
 phonemizer>=3.3,<4
 espeakng-loader==0.2.4
-onnxruntime-gpu==1.22.0
+onnxruntime-gpu==1.22.0; sys_platform != 'darwin'
+onnxruntime==1.22.0; sys_platform == 'darwin'
 faster-whisper==1.2.1
 ctranslate2==4.9.5
 scikit-learn==1.7.2
 joblib>=1.4,<2
 pretty_midi==0.2.11.post0
-pyworld==0.3.5
 verovio>=6.5,<7
 reportlab>=4.5,<5
-svglib==1.6.0
+svglib==1.5.1          # 1.6 needs cairo, which has no ready-made Mac build
+static-ffmpeg==3.0

@@ -128,7 +128,7 @@ def sung_words(folder, scores, ts, vocab, align_lyrics):
 def load_whisper():
     from whisper_runtime import WhisperModel
     return WhisperModel('large-v3', device=DEVICE, compute_type='int8' if DEVICE == 'cpu' else 'int8_float16',
-        download_root=str(ROOT/'models/transcription/lyrics_asr_cache'), local_files_only=True, cpu_threads=2)
+        download_root=str(ROOT/'models/transcription/lyrics_asr_cache'), local_files_only=True, cpu_threads=2 if DEVICE == 'cuda' else 0)
 
 
 def first_reading(model, audio, language):

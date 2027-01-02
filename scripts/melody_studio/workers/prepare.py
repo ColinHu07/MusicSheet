@@ -20,7 +20,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audio_features import ROOT, SR, HOP, MIDI, decode, extract, save_json, sha256
-from audio_stems import ASSETS, DEVICE, RELEASED, RVC, decode_stereo, rmvpe_evidence, separate
+from audio_stems import ASSETS, DEVICE, RELEASED, RVC, THREADS, decode_stereo, for_processor, rmvpe_evidence, separate
 import numpy as np
 
 
@@ -108,7 +108,7 @@ def main():
     assets = checking.result()
     if assets not in (ASSETS, dict(ASSETS, **RELEASED)):
         raise ValueError("Frozen inference model hash mismatch")
-    torch.set_num_threads(2)
+    torch.set_num_threads(THREADS)
     stem_details = {}
     if vocal_input:
         vocal = decode(vocal_input)
@@ -137,6 +137,8 @@ def main():
         separator.config["inference"]["batch_size"] = 1
         separator.config["audio"]["chunk_size"] = 88200
         separator.model.eval()
+        if DEVICE == "cpu":
+            for_processor(separator, torch)
         mix = decode_stereo(local)
         raw_vocal, chunks = separate(mix, separator, torch, args.id)
         vocal = librosa.resample(raw_vocal * np.sqrt(2.0), orig_sr=44100, target_sr=SR)

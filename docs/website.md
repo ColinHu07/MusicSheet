@@ -1,4 +1,20 @@
-# The public website
+# The public website and download
+
+MusicSheet is free and runs on each visitor's own computer. `website/` is the page people find: plain files with no build step, so a Vercel project only needs its root directory set to `website`. `local/` makes the download it offers.
+
+## The download
+
+`python local/build.py <folder>` packs `MusicSheet.zip` (about 6 MB). It holds our own code and models. The two models learned from published violin sheets are not in this repository, so copy them into `checkpoints/` first. "Start MusicSheet" then sets itself up on the visitor's computer, inside its own folder: uv, Python 3.11, the packages in `local/requirements.txt`, and about 6 GB of models from their own authors (`local/fetch_models.py` checks each file). After that it opens the upload page at a local address.
+
+With an NVIDIA card it works as on a Studio computer. Without one, `MUSICSHEET_DEVICE=cpu` makes every step use the processor. One minute of music took 13.5 minutes that way on a slow four-core server. With longer separation windows and whole-number weights the separation takes 4.6 minutes instead of about 11, and the separated voice differs by less than -32 dB.
+
+Before a launch: put `MusicSheet.zip` where anyone can download it, and give its address to the button in `website/index.html`. ROSVOT's models come from its authors' Google Drive, which refuses downloads when many people ask in one day. Its license allows a copy of our own, for example next to the zip.
+
+## Why not inside the browser
+
+The best model needs about 6 GB of files, and Whisper large and the voice separation take minutes even on a graphics card. Phones cannot hold that. A browser version would need smaller models and would be less accurate, so it would be a separate project.
+
+# The version on a rented graphics card (not in use)
 
 `scripts/melody_studio/public_site.py` is the upload page for anyone: no password, a song in, a sheet out. The page itself is cheap and always reachable. A graphics card is started for each song and paid for by the second. `cloud/modal_app.py` runs both on [Modal](https://modal.com). Another host needs its own version of that one file: a dictionary that outlives the process, and a function that starts a transcription.
 
@@ -17,7 +33,7 @@ By default the site uses only the models in this repository, and is less accurat
 
 The song is deleted as soon as its sheet is done or has failed, and the sheet after a day. Visitors are counted under a scrambled form of their address that changes every day. Song ids are the only key to a sheet.
 
-## Licenses of the models it uses
+# Licenses of the models
 
 Checked January 1, 2027. This is a reading of the published terms, not legal advice.
 
@@ -31,7 +47,3 @@ Checked January 1, 2027. This is a reading of the published terms, not legal adv
 | wav2vec2-xlsr-53-espeak-cv-ft (speech sounds) | Apache 2.0 | Apache 2.0 | Yes | Yes |
 
 The syllable listener was trained on the outputs of GAME and ROSVOT, so replacing either means training it again.
-
-## Checking an installation without a graphics card
-
-`python cloud/fetch_models.py <folder>` prepares everything a transcription needs on Linux. Point `MUSICSHEET_BACKEND_ROOT` at the folder and the three `MUSICSHEET_*_PYTHON` variables at a Python 3.11 with `cloud/requirements.txt` installed. `MUSICSHEET_DEVICE=cpu` then runs it all on the processor, which is slow and only meant for checking.

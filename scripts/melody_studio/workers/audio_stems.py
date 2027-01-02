@@ -17,8 +17,11 @@ import subprocess
 import sys
 import time
 
-os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1",
-                  RVC_CUDA_GRAPH="0", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2", OPENBLAS_NUM_THREADS="2")
+# A graphics card is expected. MUSICSHEET_DEVICE=cpu does the same work on the processor, several times slower.
+DEVICE = "cpu" if os.environ.get("MUSICSHEET_DEVICE") == "cpu" else "cuda:0"
+THREADS = 2 if DEVICE != "cpu" else max(2, (os.cpu_count() or 4) // (2 if os.cpu_count() and os.cpu_count() > 4 else 1))
+os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1", RVC_CUDA_GRAPH="0",
+                  OMP_NUM_THREADS=str(THREADS), MKL_NUM_THREADS=str(THREADS), OPENBLAS_NUM_THREADS=str(THREADS))
 
 import numpy as np
 
@@ -26,9 +29,6 @@ ROOT = Path(os.environ.get("MUSICSHEET_BACKEND_ROOT", Path(__file__).resolve().p
 RVC = ROOT / "vendor/rvc-2.3.260718/RVC20260718Nvidia50x0"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audio_features import HOP, SR, decode, extract, save_json, sha256
-
-# A graphics card is expected. MUSICSHEET_DEVICE=cpu is for checking an installation without one; it is very slow.
-DEVICE = "cpu" if os.environ.get("MUSICSHEET_DEVICE") == "cpu" else "cuda:0"
 
 ASSETS = {
     "assets/uvr5_weights/model_bs_roformer_ep_317_sdr_12.9755.ckpt":
@@ -49,8 +49,17 @@ def decode_stereo(path: Path) -> np.ndarray:
     return np.frombuffer(raw, dtype="<f4").reshape(-1, 2).T.copy()
 
 
+def for_processor(separator, torch):
+    """Longer windows that overlap less, and whole-number weights: about half the work, and nearly the same voice."""
+    separator.config["inference"].update(batch_size=1, num_overlap=1.25)
+    separator.config["audio"]["chunk_size"] = 352800
+    if "x86" in torch.backends.quantized.supported_engines:
+        separator.model = torch.ao.quantization.quantize_dynamic(separator.model, {torch.nn.Linear}, dtype=torch.qint8)
+    separator.model.eval()
+
+
 def separate(mix, separator, torch, source_id):
-    rate, core, context = 44100, 12 * 44100, 44100
+    rate, core, context = 44100, (12 if DEVICE != "cpu" else 48) * 44100, 44100
     vocal = np.empty(mix.shape[1], dtype=np.float32)
     chunks = []
     with torch.no_grad():

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MusicSheet</title>
+<meta name="claude:search" content="Download page for MusicSheet, a free program that turns a song into violin sheet music on your own computer. It shows a violin with an engraved sheet, the three steps, what computer is needed, how to start it, and how accurate the sheets are. A product landing page.">
+<meta name="description" content="Turn a song into violin sheet music, free, on your own computer.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Figtree:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light;--varnish:#a92a12;--deep:#5d1206;--ink:#25100a;--paper:#fff;--rosin:#ffc53d;--wood:#d9602a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--varnish);color:#fff;font:17px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Gloock,Georgia,serif;font-weight:400;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(38px,6vw,68px)}h2{font-size:clamp(30px,4vw,44px)}h3{margin:0 0 6px;font-size:19px}
+p{margin:0;max-width:62ch}a{color:inherit}
+header,section,footer{padding:clamp(32px,5vw,76px) max(5vw,18px)}
+.in{max-width:1180px;margin:auto}
+header{position:relative;overflow:hidden;padding-bottom:0}
+header .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,56px);align-items:center}
+.say{display:grid;gap:22px;padding-bottom:clamp(32px,5vw,76px)}
+.say p{font-size:19px}
+.get{display:inline-block;background:var(--rosin);color:var(--ink);font-weight:600;font-size:19px;padding:15px 26px;border-radius:999px;text-decoration:none;justify-self:start}
+.get[aria-disabled]{cursor:default}
+a:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.small{font-size:15px}
+.art{align-self:end}.art svg{display:block;width:100%;height:auto;overflow:visible}
+.white{background:var(--paper);color:var(--ink)}.deep{background:var(--deep)}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,44px);margin-top:30px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,64px);align-items:start}
+.sheet{width:100%;display:block;margin:34px 0 8px}
+.time{display:grid;gap:18px;margin-top:26px}
+.bar{height:16px;border-radius:8px;background:var(--rosin);margin-top:8px}
+ol{margin:14px 0 0;padding-left:1.3em;display:grid;gap:10px}
+.big{font-family:Gloock,Georgia,serif;font-size:clamp(44px,6vw,68px);line-height:1;display:block;margin-bottom:8px;color:var(--varnish)}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+footer{background:var(--ink)}footer .in{display:grid;gap:14px}
+@media(max-width:760px){header .in,.three,.two{grid-template-columns:minmax(0,1fr)}.say{padding-bottom:0}.art{margin-inline:-6px}}
+</style>
+</head>
+<body>
+<header><div class="in">
+  <div class="say">
+    <h1>Turn a song into violin sheet music</h1>
+    <p>Give MusicSheet a recording. It listens to the singer and writes the melody for violin, with the words under the notes. It is free, and it runs on your own computer.</p>
+    <!-- At launch: put the address of MusicSheet.zip in href and remove aria-disabled, so that it becomes a working link. -->
+    <a class="get" id="download" role="link" aria-disabled="true">Download for Windows, Mac or Linux</a>
+    <p class="small" id="soon">Not released yet. The download opens at launch.</p>
+  </div>
+  <div class="art" role="img" aria-label="A violin with a page of sheet music in front of it">
+  <svg viewBox="0 0 640 560" aria-hidden="true">
+    <defs>
+      <linearGradient id="w" x1="0" x2="1"><stop offset="0" stop-color="#f08a3c"/><stop offset="1" stop-color="#c8491b"/></linearGradient>
+      <linearGradient id="n" x1="0" x2="1"><stop offset="0" stop-color="#4a2a20"/><stop offset="1" stop-color="#1d0c07"/></linearGradient>
+      <clipPath id="c"><path id="b" d="M320 168C258 160 212 190 212 246C212 290 246 300 246 334C246 372 186 384 186 462C186 540 250 584 320 584C390 584 454 540 454 462C454 384 394 372 394 334C394 300 428 290 428 246C428 190 382 160 320 168Z"/></clipPath>
+    </defs>
+    <g transform="rotate(14 320 380)">
+      <path d="M320 168C258 160 212 190 212 246C212 290 246 300 246 334C246 372 186 384 186 462C186 540 250 584 320 584C390 584 454 540 454 462C454 384 394 372 394 334C394 300 428 290 428 246C428 190 382 160 320 168Z" transform="translate(16 12)" fill="#5d1206" opacity=".55"/>
+      <use href="#b" fill="url(#w)"/>
+      <g clip-path="url(#c)"><path d="M320 150h160v450H320Z" fill="#8f2a0c" opacity=".28"/><path d="M196 470C196 400 256 378 256 334C256 296 222 286 222 246C222 210 240 186 270 178" fill="none" stroke="#ffd08a" stroke-width="7" opacity=".7"/></g>
+      <use href="#b" fill="none" stroke="#5d1206" stroke-width="5"/>
+      <g fill="none" stroke="#2a0d05" stroke-width="7" stroke-linecap="round"><path d="M282 318C262 318 266 344 272 362C280 388 284 410 262 410"/><path d="M358 318C378 318 374 344 368 362C360 388 356 410 378 410"/></g>
+      <path d="M303 -60H337L342 308H298Z" fill="url(#n)"/>
+      <path d="M284 356H356L350 372H290Z" fill="#f6c98d" stroke="#5d1206" stroke-width="3"/>
+      <path d="M300 436H340L346 556Q320 574 294 556Z" fill="url(#n)"/>
+      <g stroke="#fff3dc" stroke-width="1.8"><path d="M309 -60L304 440"/><path d="M316 -60L314 440"/><path d="M324 -60L326 440"/><path d="M331 -60L336 440"/></g>
+    </g>
+    <g transform="rotate(-5 300 440)">
+      <path d="M44 372H612V600H44Z" fill="#5d1206" opacity=".45"/>
+      <path d="M34 360H600V600H34Z" fill="#fff"/>
+      <image href="ode-to-joy.svg" x="52" y="376" width="530" height="161"/>
+    </g>
+  </svg></div>
+</div></header>
+
+<section class="white"><div class="in">
+  <h2>What you get</h2>
+  <div class="three">
+    <div><h3>A sheet to print</h3><p>A PDF in violin range, with chord names above the staff.</p></div>
+    <div><h3>A score to edit</h3><p>MusicXML opens in MuseScore, Sibelius and other notation programs.</p></div>
+    <div><h3>A melody to hear</h3><p>MIDI plays the written notes back.</p></div>
+  </div>
+  <img class="sheet" src="ode-to-joy.svg" alt="The start of Ode to Joy as MusicSheet prints it">
+  <p class="small">The start of Ode to Joy, typed in to show how a printed sheet looks.</p>
+</div></section>
+
+<section class="deep"><div class="in two">
+  <div>
+    <h2>What your computer needs</h2>
+    <p style="margin-top:18px">A 64-bit Windows PC, a Mac with an Apple chip, or Linux. 16 GB of memory and about 15 GB of free disk space. It does not run on phones or tablets.</p>
+  </div>
+  <div class="time">
+    <div><h3>With an NVIDIA card (8 GB)</h3><p>About 2 to 3 minutes for a song</p><div class="bar" style="width:8%"></div></div>
+    <div><h3>Without one, Macs included</h3><p id="slow">Roughly 20 to 40 minutes for a song, depending on the processor</p><div class="bar" style="width:100%"></div></div>
+  </div>
+</div></section>
+
+<section><div class="in">
+  <h2>How to start it</h2>
+  <div class="two" style="margin-top:28px">
+    <div><h3>Windows</h3><ol><li>Right-click MusicSheet.zip and choose Extract All.</li><li>Open “Start MusicSheet.cmd”. If Windows warns about an unknown publisher, choose More info, then Run anyway.</li><li>Your browser opens the page where you add a song.</li></ol></div>
+    <div><h3>Mac</h3><ol><li>Open MusicSheet.zip, then open Terminal.</li><li>Type “bash” and a space, drag “Start MusicSheet.command” into the window, and press Enter.</li><li>Your browser opens the page where you add a song.</li></ol></div>
+  </div>
+  <p style="margin-top:28px">The first start downloads the models it listens with, about 6 GB. After that it works without the internet, and your songs never leave your computer.</p>
+</div></section>
+
+<section class="white"><div class="in two">
+  <div>
+    <h2>Expect to fix some notes</h2>
+    <p style="margin-top:18px">We compared its sheets with published violin sheets of 179 full songs, mostly K-pop. An arranger never writes exactly what was sung, so no program reaches 100%. Rap verses and slow ballads in 3/4 or 6/8 come out worst.</p>
+  </div>
+  <div class="two">
+    <div><span class="big">86%</span><p>of the printed notes are in the right place</p></div>
+    <div><span class="big">74%</span><p>are in the right place with the right pitch</p></div>
+  </div>
+</div></section>
+
+<footer><div class="in">
+  <p>Only use recordings that you are allowed to use. MusicSheet is free and for non-commercial use.</p>
+  <details><summary>Made with</summary><p class="small">Notes: <a href="https://github.com/openvpi/GAME">GAME</a> by Team OpenVPI, models under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, and <a href="https://github.com/RickyL-2000/ROSVOT">ROSVOT</a> by Ruiqi Li and others. Voice separation: BS-RoFormer by viperx. Pitch: RMVPE. Words: Whisper by OpenAI through faster-whisper. Speech sounds: wav2vec 2.0 by Meta. Engraving: Verovio. The violin model learned how sheets are written from violin sheets by Sharlee Music.</p></details>
+</div></footer>
+</body>
+</html>

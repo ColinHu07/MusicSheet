@@ -14,6 +14,9 @@ ROOT=Path(os.environ.get("MUSICSHEET_BACKEND_ROOT", Path(__file__).resolve().par
 VENDOR=ROOT/'vendor/ROSVOT_20261117'
 sys.path.insert(0,str(VENDOR))
 from modules.rosvot.rosvot import MidiExtractor, WordbdExtractor, regulate_boundary
+try:import pyworld  # noqa: F401
+except ImportError:          # no Mac build exists; only a pitch smoothing that is not used here needs it
+    import types;sys.modules['pyworld']=types.ModuleType('pyworld')
 from modules.pe.rmvpe import RMVPE
 from utils.audio.mel import MelNet
 from utils.audio.pitch_utils import norm_interp_f0,denorm_f0,f0_to_coarse,boundary2Interval
