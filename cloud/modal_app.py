@@ -39,8 +39,8 @@ web = with_code(modal.Image.debian_slim('3.11').apt_install('ffmpeg')
                 .pip_install('starlette==1.11.2', 'numpy==1.26.4', 'scipy>=1.13,<2').env(PATHS))
 PACKAGES = '/usr/local/lib/python3.11/site-packages/nvidia'
 card = with_code(modal.Image.debian_slim('3.11').apt_install('ffmpeg', 'git', 'fonts-nanum')
-                 .pip_install_from_requirements(str(HERE/'local/requirements.txt'))
-                 .add_local_file(HERE/'local/fetch_models.py', '/opt/fetch_models.py', copy=True)
+                 .pip_install_from_requirements(str(HERE/'download/requirements.txt'))
+                 .add_local_file(HERE/'download/fetch_models.py', '/opt/fetch_models.py', copy=True)
                  .run_commands(f'python /opt/fetch_models.py {ASSETS}')
                  .env({**PATHS, 'MUSICSHEET_BACKEND_ROOT': ASSETS,
                        **{f'MUSICSHEET_{kind}_PYTHON': '/usr/local/bin/python' for kind in ('ACOUSTIC', 'RESEARCH', 'LYRICS')},

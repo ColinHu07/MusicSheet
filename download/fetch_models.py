@@ -1,6 +1,6 @@
 """Download the third-party code and models that a transcription needs, and check every file.
 
-python local/fetch_models.py <folder>
+python download/fetch_models.py <folder>
 
 The folder then serves as MUSICSHEET_BACKEND_ROOT. What is already there is kept, so an interrupted download goes on
 where it stopped. Each model comes from its own authors or their usual mirror, under its own license: see docs/website.md.

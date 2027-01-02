@@ -1,10 +1,10 @@
 # The public website and download
 
-MusicSheet is free and runs on each visitor's own computer. `website/` is the page people find: plain files with no build step, so a Vercel project only needs its root directory set to `website`. `local/` makes the download it offers.
+MusicSheet is free and runs on each visitor's own computer. `website/` is the page people find: plain files with no build step, so a Vercel project only needs its root directory set to `website`. `download/` makes the download it offers.
 
 ## The download
 
-`python local/build.py <folder>` packs `MusicSheet.zip` (about 6 MB). It holds our own code and models. The two models learned from published violin sheets are not in this repository, so copy them into `checkpoints/` first. "Start MusicSheet" then sets itself up on the visitor's computer, inside its own folder: uv, Python 3.11, the packages in `local/requirements.txt`, and about 6 GB of models from their own authors (`local/fetch_models.py` checks each file). After that it opens the upload page at a local address.
+`python download/build.py <folder>` packs `MusicSheet.zip` (about 6 MB). It holds our own code and models. The two models learned from published violin sheets are not in this repository, so copy them into `checkpoints/` first. "Start MusicSheet" then sets itself up on the visitor's computer, inside its own folder: uv, Python 3.11, the packages in `download/requirements.txt`, and about 6 GB of models from their own authors (`download/fetch_models.py` checks each file). After that it opens the upload page at a local address.
 
 With an NVIDIA card it works as on a Studio computer. Without one, `MUSICSHEET_DEVICE=cpu` makes every step use the processor. One minute of music took 13.5 minutes that way on a slow four-core server. With longer separation windows and whole-number weights the separation takes 4.6 minutes instead of about 11, and the separated voice differs by less than -32 dB.
 
