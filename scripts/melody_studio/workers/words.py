@@ -16,6 +16,7 @@ import sys
 
 ROOT = Path(os.environ.get("MUSICSHEET_BACKEND_ROOT", Path(__file__).resolve().parents[3])).resolve()
 ENGLISH = set()
+DEVICE = 'cpu' if os.environ.get('MUSICSHEET_DEVICE') == 'cpu' else 'cuda'      # see audio_stems.py
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from together import windows_together
 
@@ -126,8 +127,8 @@ def sung_words(folder, scores, ts, vocab, align_lyrics):
 
 def load_whisper():
     from whisper_runtime import WhisperModel
-    return WhisperModel('large-v3', device='cuda', compute_type='int8_float16',
-        download_root=str(ROOT/'models/transcription/lyrics_asr_cache'), local_files_only=True, cpu_threads=2)
+    return WhisperModel('large-v3', device=DEVICE, compute_type='int8' if DEVICE == 'cpu' else 'int8_float16',
+        download_root=str(ROOT/'models/transcription/lyrics_asr_cache'), local_files_only=True, cpu_threads=2 if DEVICE == 'cuda' else 0)
 
 
 def first_reading(model, audio, language):
@@ -223,7 +224,7 @@ def speech_sounds(audio, torch, model, normalize):
         if normalize:
             x = (x-x.mean()) / np.sqrt(x.var()+1e-7)
         with torch.no_grad():
-            logits = model(torch.from_numpy(x[None]).cuda()).logits[0]
+            logits = model(torch.from_numpy(x[None]).to(DEVICE)).logits[0]
         scores = torch.softmax(logits, dim=-1).cpu().numpy()
         ts = left+(np.arange(len(scores))*320+200)/16000
         keep = (ts >= start) & (ts < start+12)
@@ -246,7 +247,7 @@ def sound_stage(tracks):
         if path.exists():
             continue
         if model is None:
-            model = Wav2Vec2ForCTC.from_pretrained(modeldir, local_files_only=True).eval().to('cuda')
+            model = Wav2Vec2ForCTC.from_pretrained(modeldir, local_files_only=True).eval().to(DEVICE)
         ts, scores = speech_sounds(audio16(song_source(song)), torch, model, config.get('do_normalize', True))
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_name('phonetics.part.npz')
@@ -255,14 +256,17 @@ def sound_stage(tracks):
 
 
 def phone_tools():
-    # Keep phonemizer's temporary DLL copies in this writable experiment
+    # On Windows, keep phonemizer's temporary DLL copies in this writable
     # directory instead of the app's restricted per-process temp directory.
-    import tempfile
-    local_temp = OUT/'_runtime_temp'
-    local_temp.mkdir(exist_ok=True)
-    os.environ['TEMP'] = str(local_temp)
-    os.environ['TMP'] = str(local_temp)
-    tempfile.tempdir = str(local_temp)
+    # Elsewhere the system's short temp path is needed: eSpeak cannot read data
+    # from a path of 160 characters, and phonemizer links a long one from there.
+    if sys.platform == 'win32':
+        import tempfile
+        local_temp = OUT/'_runtime_temp'
+        local_temp.mkdir(exist_ok=True)
+        os.environ['TEMP'] = str(local_temp)
+        os.environ['TMP'] = str(local_temp)
+        tempfile.tempdir = str(local_temp)
     import phonetics as phonetic_alignment
     # eSpeak's unstressed ROSES/I# vowel is ᵻ. The older vowel whitelist
     # omitted it, losing the second nucleus of e.g. "fallin'". This local

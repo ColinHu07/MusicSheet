@@ -17,8 +17,11 @@ import subprocess
 import sys
 import time
 
-os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1",
-                  RVC_CUDA_GRAPH="0", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2", OPENBLAS_NUM_THREADS="2")
+# A graphics card is expected. MUSICSHEET_DEVICE=cpu does the same work on the processor, several times slower.
+DEVICE = "cpu" if os.environ.get("MUSICSHEET_DEVICE") == "cpu" else "cuda:0"
+THREADS = 2 if DEVICE != "cpu" else max(2, (os.cpu_count() or 4) // (2 if os.cpu_count() and os.cpu_count() > 4 else 1))
+os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1", RVC_CUDA_GRAPH="0",
+                  OMP_NUM_THREADS=str(THREADS), MKL_NUM_THREADS=str(THREADS), OPENBLAS_NUM_THREADS=str(THREADS))
 
 import numpy as np
 
@@ -33,6 +36,9 @@ ASSETS = {
     "assets/rmvpe/rmvpe.pt":
         "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193",
 }
+# The same separation model as its author released it. It replaces the packaged copy above where that is not available.
+RELEASED = {"assets/uvr5_weights/model_bs_roformer_ep_317_sdr_12.9755.ckpt":
+            "5b84f37e8d444c8cb30c79d77f613a41c05868ff9c9ac6c7049c00aefae115aa"}
 
 
 def decode_stereo(path: Path) -> np.ndarray:
@@ -43,8 +49,17 @@ def decode_stereo(path: Path) -> np.ndarray:
     return np.frombuffer(raw, dtype="<f4").reshape(-1, 2).T.copy()
 
 
+def for_processor(separator, torch):
+    """Longer windows that overlap less, and whole-number weights: about half the work, and nearly the same voice."""
+    separator.config["inference"].update(batch_size=1, num_overlap=1.25)
+    separator.config["audio"]["chunk_size"] = 352800
+    if "x86" in torch.backends.quantized.supported_engines:
+        separator.model = torch.ao.quantization.quantize_dynamic(separator.model, {torch.nn.Linear}, dtype=torch.qint8)
+    separator.model.eval()
+
+
 def separate(mix, separator, torch, source_id):
-    rate, core, context = 44100, 12 * 44100, 44100
+    rate, core, context = 44100, (12 if DEVICE != "cpu" else 48) * 44100, 44100
     vocal = np.empty(mix.shape[1], dtype=np.float32)
     chunks = []
     with torch.no_grad():
@@ -55,7 +70,7 @@ def separate(mix, separator, torch, source_id):
             gain = min(1.0, .95 / max(float(np.max(np.abs(chunk))), 1e-9))
             with open(os.devnull, "w") as progress_sink, contextlib.redirect_stderr(progress_sink):
                 result = separator.demix_track(separator.model, torch.from_numpy(chunk * gain),
-                                               torch.device("cuda:0"))["vocals"]
+                                               torch.device(DEVICE))["vocals"]
             result = np.asarray(result, dtype=np.float32) / gain
             if result.shape != chunk.shape or not np.isfinite(result).all():
                 raise ValueError("Invalid separator output")

@@ -13,8 +13,13 @@ async function ask(path,options){
 
 async function start(){
   fail('');
-  try{await ask('/songs');}catch(e){show('login');if(e.code!==401)fail(e.message);return;}
+  try{const site=await ask('/songs');if(site.public)open_to_all(site);}catch(e){show('login');if(e.code!==401)fail(e.message);return;}
   if(saved.id)follow(saved.id);else show('upload');
+}
+
+function open_to_all(site){
+  $('public').hidden=false;
+  $('kept').textContent=`Up to ${site.per_visitor} songs a day. Your song is deleted once its sheet is done, and the sheet after a day.`;
 }
 
 function pick(chosen){
