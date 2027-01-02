@@ -6,11 +6,11 @@ MusicSheet is free and runs on each visitor's own computer. `website/` is the pa
 
 `python download/build.py <folder>` packs `MusicSheet.zip` (about 6 MB). It holds our own code and models. The two models learned from published violin sheets are not in this repository, so copy them into `checkpoints/` first. "Start MusicSheet" then sets itself up on the visitor's computer, inside its own folder: uv, Python 3.11, the packages in `download/requirements.txt`, and about 6 GB of models from their own authors (`download/fetch_models.py` checks each file). After that it opens the upload page at a local address.
 
-With an NVIDIA card it works as on a Studio computer. Without one, `MUSICSHEET_DEVICE=cpu` makes every step use the processor. One minute of music took 13.5 minutes that way on a slow four-core server. With longer separation windows and whole-number weights the separation takes 4.6 minutes instead of about 11, and the separated voice differs by less than -32 dB.
+With an NVIDIA card it works as on a Studio computer. Without one, `MUSICSHEET_DEVICE=cpu` makes every step use the processor. One minute of music first took 13.5 minutes that way on a slow four-core server, and now takes 10. With longer separation windows and whole-number weights the separation takes 4.6 minutes instead of about 11, and the separated voice differs by less than -32 dB.
 
 Before a launch: put `MusicSheet.zip` where anyone can download it, and give its address to the button in `website/index.html`. ROSVOT's models come from its authors' Google Drive, which refuses downloads when many people ask in one day. Its license allows a copy of our own, for example next to the zip.
 
-Known gaps: the setup has only been tried on Linux without a graphics card. On a Mac, the packaged FFmpeg is built for Intel, so it needs Rosetta. The memory and disk figures on the page are estimates.
+Known gaps: the setup has only been tried on Linux without a graphics card, where a one-minute song went from the upload to the finished sheet. On a Mac, the packaged FFmpeg is built for Intel, so it needs Rosetta. The memory and disk figures on the page are estimates.
 
 ## Why not inside the browser
 
