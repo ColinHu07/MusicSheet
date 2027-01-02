@@ -256,14 +256,17 @@ def sound_stage(tracks):
 
 
 def phone_tools():
-    # Keep phonemizer's temporary DLL copies in this writable experiment
+    # On Windows, keep phonemizer's temporary DLL copies in this writable
     # directory instead of the app's restricted per-process temp directory.
-    import tempfile
-    local_temp = OUT/'_runtime_temp'
-    local_temp.mkdir(exist_ok=True)
-    os.environ['TEMP'] = str(local_temp)
-    os.environ['TMP'] = str(local_temp)
-    tempfile.tempdir = str(local_temp)
+    # Elsewhere the system's short temp path is needed: eSpeak cannot read data
+    # from a path of 160 characters, and phonemizer links a long one from there.
+    if sys.platform == 'win32':
+        import tempfile
+        local_temp = OUT/'_runtime_temp'
+        local_temp.mkdir(exist_ok=True)
+        os.environ['TEMP'] = str(local_temp)
+        os.environ['TMP'] = str(local_temp)
+        tempfile.tempdir = str(local_temp)
     import phonetics as phonetic_alignment
     # eSpeak's unstressed ROSES/I# vowel is ᵻ. The older vowel whitelist
     # omitted it, losing the second nucleus of e.g. "fallin'". This local
