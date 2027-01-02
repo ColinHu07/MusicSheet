@@ -2,6 +2,7 @@
 
 "Start MusicSheet.cmd" (Windows) and "Start MusicSheet.command" (Mac, Linux) run this after setting up Python.
 """
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -31,6 +32,19 @@ def settings(cuda):
     return env
 
 
+def add_ffmpeg():
+    """Use the FFmpeg that came with the packages. Linux has its own."""
+    if sys.platform == 'linux':
+        raise SystemExit('Install FFmpeg first, for example with: sudo apt install ffmpeg')
+    package = Path(importlib.util.find_spec('ffmpeg').origin).parent/'binaries'
+    found = [p for p in package.rglob('ff*') if p.stem in ('ffmpeg', 'ffprobe') and p.suffix in ('', '.exe')]
+    if len(found) != 2:
+        raise SystemExit('FFmpeg is missing. Delete the "program" folder and start again.')
+    for path in found:
+        path.chmod(0o755)
+    os.environ['PATH'] = str(found[0].parent)+os.pathsep+os.environ.get('PATH', '')
+
+
 def main():
     import fetch_models
     if not (ROOT/'downloaded/ready').exists():
@@ -41,8 +55,7 @@ def main():
         fetch_models.main(ROOT)
         (ROOT/'downloaded/ready').touch()
     if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
-        import static_ffmpeg
-        static_ffmpeg.add_paths()
+        add_ffmpeg()
     cuda = graphics_card()
     print('Using your NVIDIA graphics card. A song takes a few minutes.' if cuda else
           'No usable NVIDIA graphics card, so the processor does the work. A song can take 20 to 40 minutes.', flush=True)

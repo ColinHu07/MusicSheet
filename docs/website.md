@@ -10,6 +10,8 @@ With an NVIDIA card it works as on a Studio computer. Without one, `MUSICSHEET_D
 
 Before a launch: put `MusicSheet.zip` where anyone can download it, and give its address to the button in `website/index.html`. ROSVOT's models come from its authors' Google Drive, which refuses downloads when many people ask in one day. Its license allows a copy of our own, for example next to the zip.
 
+Known gaps: the setup has only been tried on Linux without a graphics card. On a Mac, the packaged FFmpeg is built for Intel, so it needs Rosetta. The memory and disk figures on the page are estimates.
+
 ## Why not inside the browser
 
 The best model needs about 6 GB of files, and Whisper large and the voice separation take minutes even on a graphics card. Phones cannot hold that. A browser version would need smaller models and would be less accurate, so it would be a separate project.

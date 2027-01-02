@@ -25,4 +25,4 @@ pretty_midi==0.2.11.post0
 verovio>=6.5,<7
 reportlab>=4.5,<5
 svglib==1.5.1          # 1.6 needs cairo, which has no ready-made Mac build
-static-ffmpeg==3.0
+ffmpeg-binaries==1.1.0; sys_platform != 'linux'
